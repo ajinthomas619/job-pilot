@@ -34,9 +34,9 @@ jobs:
 
       - name: Verify generated OpenAPI client is up-to-date
         run: |
-          cd apps/api && PYTHONPATH=. uv run python ../../scripts/export_openapi.py ../../openapi.json
-          cd ../../apps/web && pnpm install --frozen-lockfile && pnpm run codegen
-          git diff --exit-code apps/web/src/client
+          (cd apps/api && PYTHONPATH=. uv run python ../../scripts/export_openapi.py ../../openapi.json)
+          (cd apps/web && pnpm install --frozen-lockfile && pnpm run codegen)
+          git diff --exit-code -- apps/web/src/client
 
       - name: Web typecheck & build
         working-directory: apps/web
