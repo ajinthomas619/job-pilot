@@ -1,0 +1,29 @@
+import asyncio
+
+from sqlalchemy import select
+
+from app.apply.auto_email import get_mail_sender
+from app.core.celery_app import celery_app
+from app.core.db import async_session_factory
+from app.core.storage import get_storage
+from app.models.profile import Profile
+from app.models.user import User
+from app.services.pipeline import run_full_user_pipeline
+
+
+@celery_app.task(name="app.workers.tasks.run_autonomous_pipelines")  # type: ignore[untyped-decorator]
+def run_autonomous_pipelines() -> int:
+    """Periodic Celery Beat task that runs the full pipeline for every user."""
+
+    async def _run() -> int:
+        storage = get_storage()
+        sender = get_mail_sender()
+        processed = 0
+        async with async_session_factory() as db:
+            users_result = await db.execute(select(User, Profile).join(Profile, Profile.user_id == User.id))
+            for user, profile in users_result.all():
+                await run_full_user_pipeline(db, user, profile, storage, sender)
+                processed += 1
+        return processed
+
+    return asyncio.run(_run())
