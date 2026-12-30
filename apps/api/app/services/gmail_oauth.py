@@ -207,6 +207,12 @@ async def send_via_gmail_api(
     if token_row is None:
         return None
 
+    if "gmail.send" not in token_row.scopes:
+        raise ValueError(
+            "Gmail OAuth token is missing the 'gmail.send' permission. "
+            "Reconnect Gmail in Settings and check 'Send email on your behalf'."
+        )
+
     access_token = await _get_valid_access_token(db, token_row)
 
     msg = EmailMessage()

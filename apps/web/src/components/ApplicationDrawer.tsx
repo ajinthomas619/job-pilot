@@ -130,6 +130,10 @@ export function ApplicationDrawer({
                 <span className="rounded bg-sky-500/20 px-2 py-0.5 text-[11px] font-medium text-sky-300">
                   Dry-Run Only
                 </span>
+              ) : submissionMode === "manual_user_marked" ? (
+                <span className="rounded bg-slate-700/80 px-2 py-0.5 text-[11px] font-medium text-slate-200">
+                  Manually Marked Applied
+                </span>
               ) : (
                 <span className="rounded bg-slate-700/60 px-2 py-0.5 text-[11px] font-medium text-slate-300">
                   No Automated Proof

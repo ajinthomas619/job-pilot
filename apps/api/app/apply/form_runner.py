@@ -90,7 +90,7 @@ async def _save_proof_screenshot(
 
 
 async def _inspect_post_submit(page: Page, target_url: str) -> tuple[bool, str]:
-    """Check whether the post-submit page shows validation errors or confirmation."""
+    """Verify whether the post-submit page shows positive confirmation or needs review."""
     invalid_count = await page.locator("[aria-invalid='true']").count()
     body_text = ""
     try:
@@ -100,15 +100,15 @@ async def _inspect_post_submit(page: Page, target_url: str) -> tuple[bool, str]:
     lowered = body_text.lower()
 
     if invalid_count > 0 or any(phrase in lowered for phrase in _VALIDATION_ERROR_PHRASES):
-        return True, "Form validation error detected after submit"
+        return False, "Form validation error detected after submit"
 
     if any(phrase in lowered for phrase in _CONFIRMATION_PHRASES):
-        return False, "Confirmation message detected on page"
+        return True, "Confirmation message detected on page"
 
     if page.url != target_url:
-        return False, f"Navigated to {page.url}"
+        return True, f"Navigated to {page.url}"
 
-    return False, "Submitted (no explicit confirmation banner detected)"
+    return False, "No confirmation message or redirect detected after submit"
 
 
 async def run_browser_form(
@@ -268,7 +268,7 @@ async def run_browser_form(
                 pass
 
             proof_key = await _save_proof_screenshot(page, application, storage)
-            has_validation_error, confirmation_summary = await _inspect_post_submit(
+            verified_submitted, confirmation_summary = await _inspect_post_submit(
                 page, target_url
             )
 
@@ -282,15 +282,15 @@ async def run_browser_form(
                 proof_updates[PreparedAnswerKey.SUBMISSION_PROOF_KEY.value] = proof_key
             application.prepared_answers = {**application.prepared_answers, **proof_updates}
 
-            if has_validation_error:
+            if not verified_submitted:
                 application.status = PipelineStatus.NEEDS_INPUT.value
-                application.missing_fields = ["post_submit_validation_error"]
+                application.missing_fields = ["post_submit_verification_required"]
                 db.add(
                     ApplicationLog(
                         user_id=application.user_id,
                         application_id=application.id,
                         level=LogLevel.WARNING.value,
-                        event=f"{event_prefix}_validation_failed",
+                        event=f"{event_prefix}_unverified",
                         detail=confirmation_summary,
                     )
                 )
@@ -299,7 +299,7 @@ async def run_browser_form(
                     status=PipelineStatus.NEEDS_INPUT,
                     dry_run=False,
                     filled_fields=filled,
-                    missing_fields=["post_submit_validation_error"],
+                    missing_fields=["post_submit_verification_required"],
                     message=confirmation_summary,
                 )
 

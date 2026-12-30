@@ -230,13 +230,22 @@ async def update_application(
         app_row.status = payload.status.value
         if payload.status == PipelineStatus.SUBMITTED and app_row.submitted_at is None:
             app_row.submitted_at = datetime.now(UTC)
+            app_row.prepared_answers = {
+                **app_row.prepared_answers,
+                PreparedAnswerKey.SUBMISSION_MODE.value: "manual_user_marked",
+            }
+        detail_msg = (
+            "Manually marked as submitted by user"
+            if payload.status == PipelineStatus.SUBMITTED
+            else f"Status updated to {payload.status.value}"
+        )
         db.add(
             ApplicationLog(
                 user_id=user.id,
                 application_id=app_row.id,
                 level=LogLevel.INFO.value,
                 event=ApplicationEvent.STATUS_CHANGED.value,
-                detail=f"Status updated to {payload.status.value}",
+                detail=detail_msg,
             )
         )
 

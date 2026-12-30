@@ -138,10 +138,11 @@ export function ApplicationTable({
               {application.status !== PIPELINE_STATUS.SUBMITTED && (
                 <button
                   type="button"
+                  title="Manually mark as applied (does not send email or submit form)"
                   onClick={() => void onMarkSubmitted(application.id)}
-                  className="rounded bg-emerald-700 px-2 py-1 text-xs font-medium text-white hover:bg-emerald-600"
+                  className="rounded border border-zinc-700 px-2 py-1 text-xs font-medium text-zinc-300 hover:bg-zinc-800"
                 >
-                  Applied
+                  Mark Applied
                 </button>
               )}
               <button

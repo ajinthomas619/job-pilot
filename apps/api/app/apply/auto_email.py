@@ -4,6 +4,7 @@ import smtplib
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 
+import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -135,7 +136,25 @@ async def execute_auto_email(
 
     oauth_sender_email: str | None = None
     if not settings.dev_mode:
-        oauth_sender_email = await send_via_gmail_api(db, application.user_id, outgoing)
+        try:
+            oauth_sender_email = await send_via_gmail_api(db, application.user_id, outgoing)
+        except (ValueError, httpx.HTTPError) as exc:
+            detail = f"Gmail OAuth send failed: {exc}"
+            if isinstance(exc, httpx.HTTPStatusError):
+                detail = f"Gmail OAuth send failed ({exc.response.status_code}): {exc.response.text[:300]}"
+            application.status = PipelineStatus.NEEDS_INPUT.value
+            application.missing_fields = sorted({*application.missing_fields, "gmail_oauth_send"})
+            db.add(
+                ApplicationLog(
+                    user_id=application.user_id,
+                    application_id=application.id,
+                    level=LogLevel.ERROR.value,
+                    event="auto_email_failed",
+                    detail=detail,
+                )
+            )
+            await db.commit()
+            return False, detail
 
     if oauth_sender_email is not None:
         submission_mode = "live_gmail_oauth"
