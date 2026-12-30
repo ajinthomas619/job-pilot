@@ -38,6 +38,12 @@ _GENERIC_ANCHOR_TITLES = frozenset(
         "learn more",
         "more details",
         "careers @ park centre",
+        "jobs @ infopark",
+        "next",
+        "previous",
+        "prev",
+        "first",
+        "last",
     }
 )
 _PORTAL_GENERIC_EMAILS = ("info@infopark.in", "info@technopark.org", "info@cyberparks.in")
@@ -183,7 +189,16 @@ def parse_portal_html(
         is_infopark_detail = "/jobs/" in lower_href or "/company-jobs/details/" in lower_href
         is_generic_job_link = any(
             kw in lower_href
-            for kw in ("/job/", "/jobs/", "/career/", "/careers/", "/opening/", "/position/", "companies-job")
+            for kw in (
+                "/job/",
+                "/jobs/",
+                "/job-details/",
+                "/career/",
+                "/careers/",
+                "/opening/",
+                "/position/",
+                "companies-job",
+            )
         )
         if not is_infopark_detail and not is_generic_job_link:
             continue
@@ -196,19 +211,25 @@ def parse_portal_html(
                 "/companies-job/i-by-infopark-",
                 "/about/",
                 "/contact",
+                "?page=",
                 "#",
             )
         ):
             continue
 
         full_url = urljoin(base_url, href.strip())
+        parsed_url = urlparse(full_url)
         if full_url in seen_urls or full_url.rstrip("/") == base_url.rstrip("/"):
+            continue
+        if parsed_url.path.strip("/").lower() in ("companies-job", "job-search"):
             continue
         if is_blocked_domain(full_url):
             continue
 
         raw_title = _clean_text(anchor_body).lstrip("-> ").strip()[:200]
-        parsed_path = urlparse(full_url).path.strip("/").split("/")
+        if raw_title.isdigit():
+            continue
+        parsed_path = parsed_url.path.strip("/").split("/")
         company = base_host
         title = raw_title
 
@@ -244,10 +265,81 @@ def parse_portal_html(
     return jobs
 
 
+def _extract_inertia_job_listing(detail_html: str) -> dict[str, object] | None:
+    match = re.search(r'data-page=["\']([^"\']+)["\']', detail_html)
+    if not match:
+        return None
+    try:
+        payload = json.loads(html.unescape(match.group(1)))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    props = payload.get("props")
+    if not isinstance(props, dict):
+        return None
+    listing = props.get("jobListing")
+    return listing if isinstance(listing, dict) else None
+
+
 def _enrich_job_from_detail_html(job: NormalizedJob, detail_html: str) -> NormalizedJob:
     """Extract rich title, company, description, and direct apply email from a job detail page."""
+    inertia_listing = _extract_inertia_job_listing(detail_html)
+    if inertia_listing is not None:
+        title = str(inertia_listing.get("job_title") or job.title).strip()
+        company_obj = inertia_listing.get("company")
+        company = (
+            str(company_obj.get("company") or job.company).strip()
+            if isinstance(company_obj, dict)
+            else job.company
+        )
+        raw_contact = str(inertia_listing.get("contact_email") or "").strip()
+        apply_email = (
+            raw_contact
+            if raw_contact
+            and raw_contact.lower() not in _PORTAL_GENERIC_EMAILS
+            and not raw_contact.lower().startswith(("noreply@", "no-reply@"))
+            else job.apply_email
+        )
+        desc_parts = [
+            str(inertia_listing.get("job_description_content") or "").strip()
+            or _clean_text(str(inertia_listing.get("job_description") or "")),
+            str(inertia_listing.get("preferred_skills_content") or "").strip()
+            or _clean_text(str(inertia_listing.get("preferred_skills") or "")),
+        ]
+        description = "\n\n".join(part for part in desc_parts if part)[:3500] or job.description
+        apply_method = resolve_apply_method(
+            job_url=job.url,
+            apply_url=job.apply_url,
+            apply_email=apply_email,
+        )
+        return job.model_copy(
+            update={
+                "title": title[:300],
+                "company": company[:200],
+                "description": description,
+                "apply_email": apply_email,
+                "apply_method": apply_method,
+            }
+        )
+
     cleaned_body = _SCRIPT_STYLE_RE.sub(" ", _COMMENT_RE.sub(" ", detail_html))
-    main_text = _clean_text(cleaned_body)
+    apply_box_match = re.search(
+        r'<div[^>]+class=["\'][^"\']*apply-box[^"\']*["\'][^>]*>(.*?)</div>\s*</div>\s*</div>',
+        cleaned_body,
+        re.DOTALL | re.IGNORECASE,
+    )
+    job_desc_match = re.search(
+        r'<div[^>]+class=["\'][^"\']*job-description[^"\']*["\'][^>]*>(.*?)</div>',
+        cleaned_body,
+        re.DOTALL | re.IGNORECASE,
+    )
+    if apply_box_match:
+        main_text = _clean_text(apply_box_match.group(1))
+    elif job_desc_match:
+        main_text = _clean_text(job_desc_match.group(1))
+    else:
+        main_text = _clean_text(cleaned_body)
 
     h_matches = re.findall(r"<h[12][^>]*>(.*?)</h[12]>", detail_html, re.DOTALL | re.IGNORECASE)
     better_title = job.title
@@ -305,9 +397,71 @@ class CareerPortalSource:
         self.default_country = default_country
         self._client = client
 
+    async def _fetch_technopark_api(self, max_pages: int = 5) -> list[NormalizedJob]:
+        jobs: list[NormalizedJob] = []
+        seen_ids: set[str] = set()
+        async with httpx.AsyncClient(follow_redirects=True) as client:
+            for page_num in range(1, max_pages + 1):
+                resp = await client.get(
+                    f"https://technopark.in/api/paginated-jobs?page={page_num}&search=&type=",
+                    headers={"User-Agent": "Mozilla/5.0"},
+                    timeout=20.0,
+                )
+                if resp.status_code != 200:
+                    break
+                data = resp.json()
+                items = data.get("data", []) if isinstance(data, dict) else []
+                if not items:
+                    break
+                for item in items:
+                    job_id = str(item.get("id") or "").strip()
+                    title = str(item.get("job_title") or "").strip()
+                    if not job_id or not title or job_id in seen_ids:
+                        continue
+                    seen_ids.add(job_id)
+                    company_obj = item.get("company")
+                    company = (
+                        str(company_obj.get("company") or "Technopark").strip()
+                        if isinstance(company_obj, dict)
+                        else "Technopark"
+                    )
+                    detail_url = f"https://technopark.in/job-details/{job_id}"
+                    ext_id = hashlib.sha256(detail_url.encode()).hexdigest()[:24]
+                    jobs.append(
+                        NormalizedJob(
+                            source=self.source_type,
+                            external_id=ext_id,
+                            title=title[:300],
+                            company=company[:200],
+                            location=self.default_country or "India",
+                            remote_type=(
+                                RemoteType.REMOTE
+                                if "remote" in title.lower()
+                                else RemoteType.UNKNOWN
+                            ),
+                            country=self.default_country,
+                            url=detail_url,
+                            apply_url=detail_url,
+                            apply_method=resolve_apply_method(
+                                job_url=detail_url, apply_url=detail_url
+                            ),
+                            description=title,
+                            raw_metadata={"portal_url": self.url, "technopark_id": job_id},
+                        )
+                    )
+                last_page = int(data.get("last_page") or page_num)
+                if page_num >= last_page:
+                    break
+        return await self._enrich_details(jobs) if jobs else []
+
     async def fetch_jobs(self) -> list[NormalizedJob]:
         if is_blocked_domain(self.url):
             return []
+
+        if self._client is None and "technopark.in" in self.url.lower():
+            tp_jobs = await self._fetch_technopark_api()
+            if tp_jobs:
+                return tp_jobs
 
         raw_html = ""
         if self._client is not None:
@@ -353,19 +507,22 @@ class CareerPortalSource:
                 await browser.close()
 
     async def _enrich_details(self, jobs: list[NormalizedJob]) -> list[NormalizedJob]:
+        semaphore = asyncio.Semaphore(8)
+
         async def _fetch_one(client: httpx.AsyncClient, job: NormalizedJob) -> NormalizedJob:
             if len(job.description) > 250 and job.apply_email:
                 return job
-            try:
-                resp = await client.get(
-                    job.url, headers={"User-Agent": "Mozilla/5.0"}, timeout=12.0
-                )
-                if resp.status_code == 200:
-                    return _enrich_job_from_detail_html(job, resp.text)
-            except httpx.HTTPError:
-                pass
+            async with semaphore:
+                try:
+                    resp = await client.get(
+                        job.url, headers={"User-Agent": "Mozilla/5.0"}, timeout=12.0
+                    )
+                    if resp.status_code == 200:
+                        return _enrich_job_from_detail_html(job, resp.text)
+                except httpx.HTTPError:
+                    pass
             return job
 
         async with httpx.AsyncClient(follow_redirects=True) as client:
-            head = await asyncio.gather(*(_fetch_one(client, job) for job in jobs[:15]))
-        return list(head) + jobs[15:]
+            enriched = await asyncio.gather(*(_fetch_one(client, job) for job in jobs))
+        return list(enriched)

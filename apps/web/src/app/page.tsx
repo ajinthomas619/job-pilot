@@ -524,14 +524,18 @@ export default function DashboardPage() {
               className="rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-200 focus:border-sky-500 focus:outline-none"
             >
               <option value="all">All Sources</option>
+              <option value="infopark">Infopark</option>
+              <option value="technopark">Technopark</option>
+              <option value="cyberpark">Cyberpark</option>
+              <option value="portal">Other Portals</option>
               <option value="remotive">Remotive</option>
               <option value="remoteok">RemoteOK</option>
               <option value="jobicy">Jobicy</option>
               <option value="arbeitnow">Arbeitnow</option>
+              <option value="himalayas">Himalayas</option>
               <option value="hn_hiring">HN Hiring</option>
               <option value="working_nomads">Working Nomads</option>
               <option value="freelancer">Freelancer</option>
-              <option value="portal">Tech Parks / Portals</option>
               <option value="greenhouse">Greenhouse</option>
               <option value="lever">Lever</option>
               <option value="ashby">Ashby</option>
