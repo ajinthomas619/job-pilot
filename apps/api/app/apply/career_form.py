@@ -119,4 +119,5 @@ async def execute_career_form(
         event_prefix="career_form",
         submit_selector="#submit_app, button[type='submit'], input[type='submit']",
         fill_callback=_fill,
+        storage=storage,
     )

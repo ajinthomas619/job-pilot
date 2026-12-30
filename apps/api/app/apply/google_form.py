@@ -14,6 +14,7 @@ from app.apply.form_runner import (
     is_fillable,
     run_browser_form,
 )
+from app.core.storage import FileStorage
 from app.models.application import Application
 from app.models.job import JobPosting
 from app.models.profile import Profile, ScreeningAnswer
@@ -25,6 +26,7 @@ async def execute_google_form(
     job: JobPosting,
     profile: Profile,
     screening_answers: list[ScreeningAnswer],
+    storage: FileStorage | None = None,
 ) -> FormExecutionResult:
     """Fill (and optionally submit when dry_run=False) a Google Form safely."""
     facts = build_fact_map(profile, screening_answers)
@@ -82,4 +84,5 @@ async def execute_google_form(
         event_prefix="google_form",
         submit_selector="div[role='button']:has-text('Submit'), button[type='submit']",
         fill_callback=_fill,
+        storage=storage,
     )

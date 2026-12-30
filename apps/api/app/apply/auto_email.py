@@ -15,6 +15,7 @@ from app.models.application import Application, ApplicationLog
 from app.models.job import JobPosting
 from app.models.profile import ResumeVersion
 from app.schemas.common import LogLevel, PipelineStatus
+from app.services.gmail_oauth import send_via_gmail_api
 
 logger = logging.getLogger(__name__)
 
@@ -131,9 +132,28 @@ async def execute_auto_email(
         body=body,
         attachments=attachments,
     )
-    await sender.send(outgoing)
+
+    oauth_sender_email: str | None = None
+    if not settings.dev_mode:
+        oauth_sender_email = await send_via_gmail_api(db, application.user_id, outgoing)
+
+    if oauth_sender_email is not None:
+        submission_mode = "live_gmail_oauth"
+        log_detail = f"Sent to {job.apply_email} via Gmail OAuth ({oauth_sender_email})"
+    else:
+        await sender.send(outgoing)
+        is_simulated = settings.dev_mode or settings.mail_backend != "smtp"
+        submission_mode = "simulated_dev_mode" if is_simulated else "live_smtp"
+        log_detail = (
+            f"Sent to {job.apply_email} "
+            f"(dev_mode={settings.dev_mode}, mail_backend={settings.mail_backend})"
+        )
 
     now = datetime.now(UTC)
+    application.prepared_answers = {
+        **application.prepared_answers,
+        PreparedAnswerKey.SUBMISSION_MODE.value: submission_mode,
+    }
     application.status = PipelineStatus.SUBMITTED.value
     application.submitted_at = now
     application.follow_up_at = now + timedelta(days=7)
@@ -143,7 +163,7 @@ async def execute_auto_email(
             application_id=application.id,
             level=LogLevel.INFO.value,
             event=ApplicationEvent.AUTO_EMAIL_SUBMITTED.value,
-            detail=f"Sent to {job.apply_email} (dev_mode={settings.dev_mode})",
+            detail=log_detail,
         )
     )
     await db.commit()

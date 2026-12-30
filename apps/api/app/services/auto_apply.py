@@ -171,7 +171,7 @@ async def run_auto_apply(
             did_submit, _ = await execute_auto_email(db, application, job, storage, sender)
         elif method == ApplyMethod.GOOGLE_FORM:
             form_result = await execute_google_form(
-                db, application, job, profile, screening_answers
+                db, application, job, profile, screening_answers, storage
             )
             did_submit = form_result.status == PipelineStatus.SUBMITTED
         elif method == ApplyMethod.CAREER_FORM:

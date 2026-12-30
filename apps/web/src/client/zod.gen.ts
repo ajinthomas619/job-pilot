@@ -409,6 +409,19 @@ export const zFormFillResponse = z.object({
     message: z.string()
 });
 
+export const zGoogleOAuthAuthorizeResponse = z.object({
+    authorize_url: z.string()
+});
+
+export const zGoogleOAuthStatusResponse = z.object({
+    configured: z.boolean(),
+    connected: z.boolean(),
+    gmail_email: z.union([
+        z.string(),
+        z.null()
+    ]).optional()
+});
+
 export const zHttpValidationError = z.object({
     detail: z.array(z.object({
         loc: z.array(z.unknown()),
@@ -999,6 +1012,12 @@ export const zUpdateUserSettingsApiV1AuthSettingsPatchResponse = zUserSettingsRe
 export const zListUsersAdminApiV1AuthUsersGetResponse = z.array(zUserSettingsRead);
 
 export const zUpdateUserRoleAdminApiV1AuthUsersUserIdRolePatchResponse = zUserSettingsRead;
+
+export const zGetGoogleOauthStatusApiV1AuthGoogleStatusGetResponse = zGoogleOAuthStatusResponse;
+
+export const zAuthorizeGoogleOauthApiV1AuthGoogleAuthorizeGetResponse = zGoogleOAuthAuthorizeResponse;
+
+export const zDisconnectGoogleOauthApiV1AuthGoogleDeleteResponse = zMessageResponse;
 
 export const zResetProfileApiV1ProfileDeleteResponse = zProfileRead;
 

@@ -83,3 +83,17 @@ class AutoApplyResponse(BaseModel):
     submitted_count: int
     queued_for_review_count: int
     skipped_reasons: list[str]
+
+
+class GoogleOAuthStatusResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    configured: bool
+    connected: bool
+    gmail_email: str | None = None
+
+
+class GoogleOAuthAuthorizeResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    authorize_url: str

@@ -6,10 +6,14 @@ import { useAuth } from "@/components/AuthContext";
 import { PageHeader } from "@/components/PageHeader";
 import { StatusBanner } from "@/components/StatusBanner";
 import {
+  type GoogleOAuthStatusResponse,
   type RoleCategory,
   type RoleDomain,
   type UserRole,
   type UserSettingsRead,
+  authorizeGoogleOauthApiV1AuthGoogleAuthorizeGet,
+  disconnectGoogleOauthApiV1AuthGoogleDelete,
+  getGoogleOauthStatusApiV1AuthGoogleStatusGet,
   listUsersAdminApiV1AuthUsersGet,
   updateUserRoleAdminApiV1AuthUsersUserIdRolePatch,
   zUserSettingsUpdate,
@@ -66,6 +70,7 @@ export default function SettingsPage() {
     user?.auto_apply_role_categories ?? []
   );
   const [managedUsers, setManagedUsers] = useState<UserSettingsRead[]>([]);
+  const [gmailStatus, setGmailStatus] = useState<GoogleOAuthStatusResponse | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -83,9 +88,27 @@ export default function SettingsPage() {
     if (response.data) setManagedUsers(response.data);
   }, [isAdmin]);
 
+  const loadGmailStatus = useCallback(async () => {
+    const response = await getGoogleOauthStatusApiV1AuthGoogleStatusGet();
+    if (response.data) {
+      setGmailStatus(response.data);
+    }
+  }, []);
+
   useEffect(() => {
     void loadAdminUsers();
-  }, [loadAdminUsers]);
+    void loadGmailStatus();
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const gmailParam = params.get("gmail");
+      if (gmailParam === "connected") {
+        setStatusMessage("Connected Gmail OAuth 2.0 successfully.");
+      } else if (gmailParam === "error") {
+        const reason = params.get("reason") ?? "unknown error";
+        setStatusMessage(`Gmail OAuth connection failed: ${reason}`);
+      }
+    }
+  }, [loadAdminUsers, loadGmailStatus]);
 
   const toggleDomain = (domain: RoleDomain) => {
     setAllowedDomains((previous) =>
@@ -121,6 +144,25 @@ export default function SettingsPage() {
       setStatusMessage("Updated auto-apply safety settings.");
     } else {
       setStatusMessage("Failed to update settings.");
+    }
+  };
+
+  const handleConnectGmail = async () => {
+    setStatusMessage(null);
+    const response = await authorizeGoogleOauthApiV1AuthGoogleAuthorizeGet();
+    if (response.data?.authorize_url) {
+      window.location.href = response.data.authorize_url;
+      return;
+    }
+    setStatusMessage("Google OAuth is not configured on the backend (.env).");
+  };
+
+  const handleDisconnectGmail = async () => {
+    setStatusMessage(null);
+    const response = await disconnectGoogleOauthApiV1AuthGoogleDelete();
+    if (response.data) {
+      setStatusMessage(response.data.message);
+      await loadGmailStatus();
     }
   };
 
@@ -172,6 +214,43 @@ export default function SettingsPage() {
             </button>
           </div>
         </div>
+      )}
+
+      {user && (
+        <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-zinc-800/80 bg-[#111114] p-5 text-sm">
+          <div>
+            <div className="font-medium text-white">Gmail OAuth 2.0 (Send Applications)</div>
+            <div className="mt-0.5 text-xs text-zinc-400">
+              {gmailStatus === null
+                ? "Checking Gmail connection..."
+                : !gmailStatus.configured
+                  ? "Google OAuth client ID/secret not configured in backend .env"
+                  : gmailStatus.connected
+                    ? `Connected as ${gmailStatus.gmail_email}`
+                    : "Not connected — connect your Gmail so applications send from your own account."}
+            </div>
+          </div>
+          <div className="flex gap-2">
+            {gmailStatus?.configured && (
+              <button
+                type="button"
+                onClick={() => void handleConnectGmail()}
+                className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500"
+              >
+                {gmailStatus.connected ? "Reconnect Gmail" : "Connect Gmail (OAuth 2.0)"}
+              </button>
+            )}
+            {gmailStatus?.connected && (
+              <button
+                type="button"
+                onClick={() => void handleDisconnectGmail()}
+                className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800"
+              >
+                Disconnect
+              </button>
+            )}
+          </div>
+        </section>
       )}
 
       <form

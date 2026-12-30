@@ -57,6 +57,11 @@ class Settings(BaseSettings):
     smtp_from_email: str = "owner@jobpilot.local"
     smtp_use_tls: bool = True
 
+    google_oauth_client_id: str = ""
+    google_oauth_client_secret: str = ""
+    google_oauth_redirect_uri: str = "http://localhost:8000/api/v1/auth/google/callback"
+    frontend_url: str = "http://localhost:3000"
+
     adzuna_app_id: str = ""
     adzuna_app_key: str = ""
 

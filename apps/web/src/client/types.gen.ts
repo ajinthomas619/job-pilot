@@ -176,6 +176,16 @@ export type FormFillResponse = {
     message: string;
 };
 
+export type GoogleOAuthAuthorizeResponse = {
+    authorize_url: string;
+};
+
+export type GoogleOAuthStatusResponse = {
+    configured: boolean;
+    connected: boolean;
+    gmail_email?: string | null;
+};
+
 export type HttpValidationError = {
     detail?: Array<ValidationError>;
 };
@@ -711,6 +721,117 @@ export type UpdateUserRoleAdminApiV1AuthUsersUserIdRolePatchResponses = {
 };
 
 export type UpdateUserRoleAdminApiV1AuthUsersUserIdRolePatchResponse = UpdateUserRoleAdminApiV1AuthUsersUserIdRolePatchResponses[keyof UpdateUserRoleAdminApiV1AuthUsersUserIdRolePatchResponses];
+
+export type GetGoogleOauthStatusApiV1AuthGoogleStatusGetData = {
+    body?: never;
+    headers?: {
+        authorization?: string | null;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/google/status';
+};
+
+export type GetGoogleOauthStatusApiV1AuthGoogleStatusGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetGoogleOauthStatusApiV1AuthGoogleStatusGetError = GetGoogleOauthStatusApiV1AuthGoogleStatusGetErrors[keyof GetGoogleOauthStatusApiV1AuthGoogleStatusGetErrors];
+
+export type GetGoogleOauthStatusApiV1AuthGoogleStatusGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: GoogleOAuthStatusResponse;
+};
+
+export type GetGoogleOauthStatusApiV1AuthGoogleStatusGetResponse = GetGoogleOauthStatusApiV1AuthGoogleStatusGetResponses[keyof GetGoogleOauthStatusApiV1AuthGoogleStatusGetResponses];
+
+export type AuthorizeGoogleOauthApiV1AuthGoogleAuthorizeGetData = {
+    body?: never;
+    headers?: {
+        authorization?: string | null;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/google/authorize';
+};
+
+export type AuthorizeGoogleOauthApiV1AuthGoogleAuthorizeGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type AuthorizeGoogleOauthApiV1AuthGoogleAuthorizeGetError = AuthorizeGoogleOauthApiV1AuthGoogleAuthorizeGetErrors[keyof AuthorizeGoogleOauthApiV1AuthGoogleAuthorizeGetErrors];
+
+export type AuthorizeGoogleOauthApiV1AuthGoogleAuthorizeGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: GoogleOAuthAuthorizeResponse;
+};
+
+export type AuthorizeGoogleOauthApiV1AuthGoogleAuthorizeGetResponse = AuthorizeGoogleOauthApiV1AuthGoogleAuthorizeGetResponses[keyof AuthorizeGoogleOauthApiV1AuthGoogleAuthorizeGetResponses];
+
+export type GoogleOauthCallbackApiV1AuthGoogleCallbackGetData = {
+    body?: never;
+    path?: never;
+    query?: {
+        code?: string | null;
+        state?: string | null;
+        error?: string | null;
+    };
+    url: '/api/v1/auth/google/callback';
+};
+
+export type GoogleOauthCallbackApiV1AuthGoogleCallbackGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GoogleOauthCallbackApiV1AuthGoogleCallbackGetError = GoogleOauthCallbackApiV1AuthGoogleCallbackGetErrors[keyof GoogleOauthCallbackApiV1AuthGoogleCallbackGetErrors];
+
+export type GoogleOauthCallbackApiV1AuthGoogleCallbackGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
+};
+
+export type DisconnectGoogleOauthApiV1AuthGoogleDeleteData = {
+    body?: never;
+    headers?: {
+        authorization?: string | null;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/google';
+};
+
+export type DisconnectGoogleOauthApiV1AuthGoogleDeleteErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DisconnectGoogleOauthApiV1AuthGoogleDeleteError = DisconnectGoogleOauthApiV1AuthGoogleDeleteErrors[keyof DisconnectGoogleOauthApiV1AuthGoogleDeleteErrors];
+
+export type DisconnectGoogleOauthApiV1AuthGoogleDeleteResponses = {
+    /**
+     * Successful Response
+     */
+    200: MessageResponse;
+};
+
+export type DisconnectGoogleOauthApiV1AuthGoogleDeleteResponse = DisconnectGoogleOauthApiV1AuthGoogleDeleteResponses[keyof DisconnectGoogleOauthApiV1AuthGoogleDeleteResponses];
 
 export type ResetProfileApiV1ProfileDeleteData = {
     body?: never;
@@ -1618,6 +1739,34 @@ export type TriggerAutoApplyApiV1ApplicationsAutoApplyPostResponses = {
 };
 
 export type TriggerAutoApplyApiV1ApplicationsAutoApplyPostResponse = TriggerAutoApplyApiV1ApplicationsAutoApplyPostResponses[keyof TriggerAutoApplyApiV1ApplicationsAutoApplyPostResponses];
+
+export type GetApplicationProofApiV1ApplicationsApplicationIdProofGetData = {
+    body?: never;
+    headers?: {
+        authorization?: string | null;
+    };
+    path: {
+        application_id: string;
+    };
+    query?: never;
+    url: '/api/v1/applications/{application_id}/proof';
+};
+
+export type GetApplicationProofApiV1ApplicationsApplicationIdProofGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetApplicationProofApiV1ApplicationsApplicationIdProofGetError = GetApplicationProofApiV1ApplicationsApplicationIdProofGetErrors[keyof GetApplicationProofApiV1ApplicationsApplicationIdProofGetErrors];
+
+export type GetApplicationProofApiV1ApplicationsApplicationIdProofGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
+};
 
 export type GetTemplatePresetsApiV1TemplatesPresetsGetData = {
     body?: never;

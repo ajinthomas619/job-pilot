@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -460,7 +460,9 @@ async def run_application_form(
 
     method = ApplyMethod(app_row.apply_method)
     if method == ApplyMethod.GOOGLE_FORM:
-        result = await execute_google_form(db, app_row, job, profile, screening_answers)
+        result = await execute_google_form(
+            db, app_row, job, profile, screening_answers, storage
+        )
     elif method == ApplyMethod.CAREER_FORM:
         result = await execute_career_form(db, app_row, job, profile, screening_answers, storage)
     elif method == ApplyMethod.MANUAL:
@@ -503,3 +505,29 @@ async def trigger_auto_apply(
         queued_for_review_count=queued_for_review,
         skipped_reasons=skipped_reasons,
     )
+
+
+@router.get("/applications/{application_id}/proof")
+async def get_application_proof(
+    application_id: str,
+    current: tuple[User, Profile] = Depends(require_permission(Permission.APPLICATIONS_READ)),
+    db: AsyncSession = Depends(get_db),
+    storage: S3Storage = Depends(get_storage),
+) -> Response:
+    user, _ = current
+    app_row = (
+        await db.execute(
+            select(Application).where(
+                Application.id == application_id, Application.user_id == user.id
+            )
+        )
+    ).scalar_one_or_none()
+    if app_row is None:
+        raise HTTPException(status_code=404, detail="Application not found")
+
+    proof_key = app_row.prepared_answers.get(PreparedAnswerKey.SUBMISSION_PROOF_KEY.value)
+    if not proof_key:
+        raise HTTPException(status_code=404, detail="No submission proof screenshot available")
+
+    data = await storage.get_bytes(proof_key)
+    return Response(content=data, media_type="image/png")

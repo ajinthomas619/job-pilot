@@ -8,8 +8,27 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.apply.form_mapper import CAPTCHA_SELECTORS, is_demographic_or_consent
 from app.core.config import get_settings
+from app.core.constants import PreparedAnswerKey
+from app.core.storage import FileStorage
 from app.models.application import Application, ApplicationLog
 from app.schemas.common import LogLevel, PipelineStatus
+
+_CONFIRMATION_PHRASES = (
+    "thank you",
+    "thanks for applying",
+    "application received",
+    "application submitted",
+    "we have received",
+    "your response has been recorded",
+    "successfully submitted",
+)
+
+_VALIDATION_ERROR_PHRASES = (
+    "this is a required question",
+    "this field is required",
+    "please enter a valid",
+    "must be a valid",
+)
 
 
 @dataclass(frozen=True)
@@ -56,6 +75,42 @@ async def detect_consent_checkboxes(page: Page) -> list[str]:
     return flagged
 
 
+async def _save_proof_screenshot(
+    page: Page, application: Application, storage: FileStorage | None
+) -> str | None:
+    if storage is None:
+        return None
+    try:
+        png_bytes = await page.screenshot(full_page=True)
+        key = f"proofs/{application.user_id}/{application.id}/submitted.png"
+        await storage.upload_bytes(key, png_bytes, "image/png")
+        return key
+    except Exception:
+        return None
+
+
+async def _inspect_post_submit(page: Page, target_url: str) -> tuple[bool, str]:
+    """Check whether the post-submit page shows validation errors or confirmation."""
+    invalid_count = await page.locator("[aria-invalid='true']").count()
+    body_text = ""
+    try:
+        body_text = (await page.inner_text("body")).strip()
+    except PlaywrightError:
+        body_text = ""
+    lowered = body_text.lower()
+
+    if invalid_count > 0 or any(phrase in lowered for phrase in _VALIDATION_ERROR_PHRASES):
+        return True, "Form validation error detected after submit"
+
+    if any(phrase in lowered for phrase in _CONFIRMATION_PHRASES):
+        return False, "Confirmation message detected on page"
+
+    if page.url != target_url:
+        return False, f"Navigated to {page.url}"
+
+    return False, "Submitted (no explicit confirmation banner detected)"
+
+
 async def run_browser_form(
     db: AsyncSession,
     application: Application,
@@ -63,6 +118,7 @@ async def run_browser_form(
     event_prefix: str,
     submit_selector: str,
     fill_callback: Callable[[Page], Awaitable[tuple[list[str], list[str]]]],
+    storage: FileStorage | None = None,
 ) -> FormExecutionResult:
     """Execute a Playwright form-filling flow with idempotency, dry-run, and error handling."""
     settings = get_settings()
@@ -123,7 +179,38 @@ async def run_browser_form(
                     message="Stopped for user input: " + ", ".join(application.missing_fields),
                 )
 
+            if not filled:
+                proof_key = await _save_proof_screenshot(page, application, storage)
+                empty_updates: dict[str, str] = {}
+                if proof_key:
+                    empty_updates[PreparedAnswerKey.SUBMISSION_PROOF_KEY.value] = proof_key
+                application.prepared_answers = {**application.prepared_answers, **empty_updates}
+                application.status = PipelineStatus.NEEDS_INPUT.value
+                application.missing_fields = ["no_fillable_form_fields_found"]
+                db.add(
+                    ApplicationLog(
+                        user_id=application.user_id,
+                        application_id=application.id,
+                        level=LogLevel.WARNING.value,
+                        event=f"{event_prefix}_needs_input",
+                        detail="No fillable application form fields found on page",
+                    )
+                )
+                await db.commit()
+                return FormExecutionResult(
+                    status=PipelineStatus.NEEDS_INPUT,
+                    dry_run=settings.dry_run,
+                    filled_fields=[],
+                    missing_fields=["no_fillable_form_fields_found"],
+                    message="Stopped: no fillable application form fields found on page",
+                )
+
             if settings.dry_run:
+                application.prepared_answers = {
+                    **application.prepared_answers,
+                    PreparedAnswerKey.SUBMISSION_FILLED_FIELDS.value: ", ".join(filled),
+                    PreparedAnswerKey.SUBMISSION_MODE.value: "dry_run",
+                }
                 application.status = PipelineStatus.DRAFTED.value
                 application.missing_fields = []
                 db.add(
@@ -145,8 +232,76 @@ async def run_browser_form(
                 )
 
             submit_button = page.locator(submit_selector)
-            if await submit_button.count() > 0:
-                await submit_button.first.click()
+            if await submit_button.count() == 0:
+                proof_key = await _save_proof_screenshot(page, application, storage)
+                updates: dict[str, str] = {
+                    PreparedAnswerKey.SUBMISSION_FILLED_FIELDS.value: ", ".join(filled),
+                }
+                if proof_key:
+                    updates[PreparedAnswerKey.SUBMISSION_PROOF_KEY.value] = proof_key
+                application.prepared_answers = {**application.prepared_answers, **updates}
+                application.status = PipelineStatus.NEEDS_INPUT.value
+                application.missing_fields = ["submit_button_not_found"]
+                db.add(
+                    ApplicationLog(
+                        user_id=application.user_id,
+                        application_id=application.id,
+                        level=LogLevel.WARNING.value,
+                        event=f"{event_prefix}_needs_input",
+                        detail="Submit button not found on page",
+                    )
+                )
+                await db.commit()
+                return FormExecutionResult(
+                    status=PipelineStatus.NEEDS_INPUT,
+                    dry_run=False,
+                    filled_fields=filled,
+                    missing_fields=["submit_button_not_found"],
+                    message="Stopped: submit button not found on page",
+                )
+
+            await submit_button.first.click()
+            try:
+                await page.wait_for_load_state("domcontentloaded", timeout=10000)
+                await page.wait_for_timeout(1500)
+            except PlaywrightError:
+                pass
+
+            proof_key = await _save_proof_screenshot(page, application, storage)
+            has_validation_error, confirmation_summary = await _inspect_post_submit(
+                page, target_url
+            )
+
+            proof_updates: dict[str, str] = {
+                PreparedAnswerKey.SUBMISSION_FILLED_FIELDS.value: ", ".join(filled),
+                PreparedAnswerKey.SUBMISSION_URL.value: page.url,
+                PreparedAnswerKey.SUBMISSION_CONFIRMATION.value: confirmation_summary,
+                PreparedAnswerKey.SUBMISSION_MODE.value: "live_browser",
+            }
+            if proof_key:
+                proof_updates[PreparedAnswerKey.SUBMISSION_PROOF_KEY.value] = proof_key
+            application.prepared_answers = {**application.prepared_answers, **proof_updates}
+
+            if has_validation_error:
+                application.status = PipelineStatus.NEEDS_INPUT.value
+                application.missing_fields = ["post_submit_validation_error"]
+                db.add(
+                    ApplicationLog(
+                        user_id=application.user_id,
+                        application_id=application.id,
+                        level=LogLevel.WARNING.value,
+                        event=f"{event_prefix}_validation_failed",
+                        detail=confirmation_summary,
+                    )
+                )
+                await db.commit()
+                return FormExecutionResult(
+                    status=PipelineStatus.NEEDS_INPUT,
+                    dry_run=False,
+                    filled_fields=filled,
+                    missing_fields=["post_submit_validation_error"],
+                    message=confirmation_summary,
+                )
 
             now = datetime.now(UTC)
             application.status = PipelineStatus.SUBMITTED.value
@@ -159,7 +314,7 @@ async def run_browser_form(
                     application_id=application.id,
                     level=LogLevel.INFO.value,
                     event=f"{event_prefix}_submitted",
-                    detail=f"Submitted {event_prefix} ({len(filled)} fields)",
+                    detail=f"Submitted {event_prefix} ({len(filled)} fields) — {confirmation_summary}",
                 )
             )
             await db.commit()
@@ -168,7 +323,7 @@ async def run_browser_form(
                 dry_run=False,
                 filled_fields=filled,
                 missing_fields=[],
-                message=f"Submitted {event_prefix}",
+                message=f"Submitted {event_prefix}: {confirmation_summary}",
             )
         finally:
             await browser.close()

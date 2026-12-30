@@ -62,9 +62,21 @@ export function ApplicationBoard({
                         {application.job?.company ?? "Unknown"}
                       </div>
                       <div className="mt-2 flex items-center justify-between text-[10px]">
-                        <span className="rounded bg-zinc-900 px-1.5 py-0.5 font-mono text-zinc-400">
-                          {application.apply_method}
-                        </span>
+                        <div className="flex items-center gap-1">
+                          <span className="rounded bg-zinc-900 px-1.5 py-0.5 font-mono text-zinc-400">
+                            {application.apply_method}
+                          </span>
+                          {application.status === PIPELINE_STATUS.SUBMITTED &&
+                            application.prepared_answers.some(
+                              (item) =>
+                                item.key === "submission_mode" &&
+                                item.value === "simulated_dev_mode"
+                            ) && (
+                              <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-medium text-amber-300">
+                                Simulated
+                              </span>
+                            )}
+                        </div>
                         {application.match_score !== null && (
                           <span className="font-mono font-semibold text-sky-400 tabular-nums">
                             {Math.round(application.match_score * 100)}%

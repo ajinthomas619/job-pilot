@@ -1,4 +1,7 @@
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Response
+from urllib.parse import urlencode
+
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Response
+from fastapi.responses import RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,6 +20,7 @@ from app.core.auth import (
 )
 from app.core.config import get_settings
 from app.core.db import get_db
+from app.models.gmail_oauth import GmailOAuthToken
 from app.models.profile import Profile
 from app.models.user import User
 from app.schemas.auth import (
@@ -24,12 +28,19 @@ from app.schemas.auth import (
     AuthRefreshRequest,
     AuthRegisterRequest,
     AuthTokenResponse,
+    GoogleOAuthAuthorizeResponse,
+    GoogleOAuthStatusResponse,
     UserRole,
     UserRoleUpdate,
     UserSettingsRead,
     UserSettingsUpdate,
 )
 from app.schemas.common import MessageResponse
+from app.services.gmail_oauth import (
+    build_google_authorize_url,
+    exchange_google_code,
+    is_google_oauth_configured,
+)
 from app.services.subscriptions import ensure_default_subscriptions
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -209,3 +220,68 @@ async def update_user_role_admin(
     await db.commit()
     await db.refresh(target)
     return UserSettingsRead.model_validate(target)
+
+
+@router.get("/google/status", response_model=GoogleOAuthStatusResponse)
+async def get_google_oauth_status(
+    current: tuple[User, Profile] = Depends(require_permission(Permission.PROFILE_READ)),
+    db: AsyncSession = Depends(get_db),
+) -> GoogleOAuthStatusResponse:
+    user, _ = current
+    token_row = (
+        await db.execute(select(GmailOAuthToken).where(GmailOAuthToken.user_id == user.id))
+    ).scalar_one_or_none()
+    return GoogleOAuthStatusResponse(
+        configured=is_google_oauth_configured(),
+        connected=token_row is not None,
+        gmail_email=token_row.gmail_email if token_row is not None else None,
+    )
+
+
+@router.get("/google/authorize", response_model=GoogleOAuthAuthorizeResponse)
+async def authorize_google_oauth(
+    current: tuple[User, Profile] = Depends(require_permission(Permission.PROFILE_WRITE)),
+) -> GoogleOAuthAuthorizeResponse:
+    user, _ = current
+    try:
+        url = build_google_authorize_url(user.id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return GoogleOAuthAuthorizeResponse(authorize_url=url)
+
+
+@router.get("/google/callback")
+async def google_oauth_callback(
+    code: str | None = Query(default=None),
+    state: str | None = Query(default=None),
+    error: str | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> RedirectResponse:
+    settings = get_settings()
+    base_redirect = f"{settings.frontend_url.rstrip('/')}/settings"
+    if error or not code or not state:
+        params = urlencode({"gmail": "error", "reason": error or "missing_code_or_state"})
+        return RedirectResponse(url=f"{base_redirect}?{params}")
+
+    try:
+        await exchange_google_code(db, code, state)
+    except Exception as exc:
+        params = urlencode({"gmail": "error", "reason": str(exc)[:120]})
+        return RedirectResponse(url=f"{base_redirect}?{params}")
+
+    return RedirectResponse(url=f"{base_redirect}?gmail=connected")
+
+
+@router.delete("/google", response_model=MessageResponse)
+async def disconnect_google_oauth(
+    current: tuple[User, Profile] = Depends(require_permission(Permission.PROFILE_WRITE)),
+    db: AsyncSession = Depends(get_db),
+) -> MessageResponse:
+    user, _ = current
+    token_row = (
+        await db.execute(select(GmailOAuthToken).where(GmailOAuthToken.user_id == user.id))
+    ).scalar_one_or_none()
+    if token_row is not None:
+        await db.delete(token_row)
+        await db.commit()
+    return MessageResponse(message="Disconnected Gmail OAuth")

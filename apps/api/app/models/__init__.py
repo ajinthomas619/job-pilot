@@ -1,4 +1,5 @@
 from app.models.application import Application, ApplicationLog
+from app.models.gmail_oauth import GmailOAuthToken
 from app.models.imap import ImapConfig
 from app.models.job import JobPosting
 from app.models.profile import Certificate, Profile, ResumeVersion, ScreeningAnswer
@@ -12,6 +13,7 @@ __all__ = [
     "ApplicationLog",
     "Certificate",
     "EmailTemplate",
+    "GmailOAuthToken",
     "ImapConfig",
     "JobPosting",
     "Profile",

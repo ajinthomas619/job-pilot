@@ -1,8 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
-import type { ApplicationLogRead, ApplicationRead, EmailTemplateRead } from "@/lib/api";
+import {
+  type ApplicationLogRead,
+  type ApplicationRead,
+  type EmailTemplateRead,
+  getApplicationProofApiV1ApplicationsApplicationIdProofGet,
+} from "@/lib/api";
 
 export function ApplicationDrawer({
   application,
@@ -24,6 +29,56 @@ export function ApplicationDrawer({
   const [followUpDate, setFollowUpDate] = useState<string>(
     application.follow_up_at ? application.follow_up_at.slice(0, 10) : ""
   );
+  const [proofUrl, setProofUrl] = useState<string | null>(null);
+  const [proofError, setProofError] = useState<string | null>(null);
+
+  const answersMap = new Map(application.prepared_answers.map((item) => [item.key, item.value]));
+  const hasProofScreenshot = answersMap.has("submission_proof_screenshot_key");
+  const submissionMode =
+    answersMap.get("submission_mode") ??
+    (logs.some((entry) => entry.detail.includes("dev_mode=True")) ? "simulated_dev_mode" : null);
+  const submissionUrl = answersMap.get("submission_final_url");
+  const submissionConfirmation = answersMap.get("submission_confirmation");
+  const submissionFilledFields = answersMap.get("submission_filled_fields");
+
+  useEffect(() => {
+    if (!hasProofScreenshot) {
+      setProofUrl(null);
+      setProofError(null);
+      return;
+    }
+
+    let active = true;
+    let objectUrl: string | null = null;
+
+    void (async () => {
+      try {
+        const res = await getApplicationProofApiV1ApplicationsApplicationIdProofGet({
+          path: { application_id: application.id },
+          parseAs: "blob",
+        });
+        if (!active) return;
+        if (res.data instanceof Blob) {
+          objectUrl = URL.createObjectURL(res.data);
+          setProofUrl(objectUrl);
+          setProofError(null);
+        } else {
+          setProofError("Could not load proof screenshot.");
+        }
+      } catch {
+        if (active) {
+          setProofError("Could not load proof screenshot.");
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+  }, [application.id, hasProofScreenshot]);
 
   return (
     <div className="fixed inset-y-0 right-0 z-50 w-full max-w-lg overflow-y-auto border-l border-slate-800 bg-slate-950 p-6 shadow-2xl">
@@ -46,6 +101,81 @@ export function ApplicationDrawer({
       </div>
 
       <div className="mt-5 space-y-5 text-sm">
+        {(application.status === "submitted" ||
+          submissionMode ||
+          hasProofScreenshot ||
+          submissionConfirmation) && (
+          <section className="space-y-2 rounded-lg border border-slate-800 bg-slate-900/50 p-4">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase text-slate-400">
+                Submission Verification &amp; Proof
+              </span>
+              {submissionMode === "simulated_dev_mode" ? (
+                <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[11px] font-medium text-amber-300">
+                  Simulated (Dev Mode — not sent)
+                </span>
+              ) : submissionMode === "live_gmail_oauth" ? (
+                <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+                  Sent via Gmail OAuth
+                </span>
+              ) : submissionMode === "live_smtp" ? (
+                <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+                  Sent via SMTP
+                </span>
+              ) : submissionMode === "live_browser" ? (
+                <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+                  Submitted via Browser Form
+                </span>
+              ) : submissionMode === "dry_run" ? (
+                <span className="rounded bg-sky-500/20 px-2 py-0.5 text-[11px] font-medium text-sky-300">
+                  Dry-Run Only
+                </span>
+              ) : (
+                <span className="rounded bg-slate-700/60 px-2 py-0.5 text-[11px] font-medium text-slate-300">
+                  No Automated Proof
+                </span>
+              )}
+            </div>
+
+            {submissionConfirmation && (
+              <p className="text-xs text-slate-300">
+                <span className="text-slate-400">Result:</span> {submissionConfirmation}
+              </p>
+            )}
+            {submissionUrl && (
+              <p className="truncate text-xs text-slate-300">
+                <span className="text-slate-400">Final URL:</span>{" "}
+                <a
+                  href={submissionUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-sky-400 underline"
+                >
+                  {submissionUrl}
+                </a>
+              </p>
+            )}
+            {submissionFilledFields && (
+              <p className="text-xs text-slate-300">
+                <span className="text-slate-400">Filled fields:</span> {submissionFilledFields}
+              </p>
+            )}
+            {proofUrl && (
+              <div className="mt-2">
+                <a href={proofUrl} target="_blank" rel="noreferrer" className="block">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={proofUrl}
+                    alt="Post-submission proof screenshot"
+                    className="max-h-64 w-full rounded border border-slate-700 object-contain"
+                  />
+                </a>
+              </div>
+            )}
+            {proofError && <p className="text-xs text-rose-300">{proofError}</p>}
+          </section>
+        )}
+
         <section className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
           <div className="text-xs font-semibold uppercase text-slate-400">Match Breakdown</div>
           <div className="mt-2 flex gap-4 text-xs text-slate-200">

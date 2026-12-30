@@ -9,6 +9,11 @@ class TokenType(StrEnum):
 class PreparedAnswerKey(StrEnum):
     EMAIL_SUBJECT = "email_subject"
     EMAIL_BODY = "email_body"
+    SUBMISSION_PROOF_KEY = "submission_proof_screenshot_key"
+    SUBMISSION_URL = "submission_final_url"
+    SUBMISSION_CONFIRMATION = "submission_confirmation"
+    SUBMISSION_FILLED_FIELDS = "submission_filled_fields"
+    SUBMISSION_MODE = "submission_mode"
 
 
 class ApplicationEvent(StrEnum):
