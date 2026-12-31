@@ -44,6 +44,10 @@ class Application(Base):
     idempotency_key: Mapped[str] = mapped_column(
         String(120), unique=True, default=lambda: str(uuid.uuid4())
     )
+    submit_attempted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    submit_attempted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     follow_up_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     notes: Mapped[str] = mapped_column(Text, default="")

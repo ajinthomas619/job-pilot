@@ -7,6 +7,11 @@ const BOARD_COLUMNS: { status: PipelineStatus; title: string; accent: string }[]
   { status: PIPELINE_STATUS.MATCHED, title: "Matched", accent: "border-t-sky-500" },
   { status: PIPELINE_STATUS.DRAFTED, title: "Drafted", accent: "border-t-indigo-500" },
   { status: PIPELINE_STATUS.NEEDS_INPUT, title: "Needs Input", accent: "border-t-amber-500" },
+  {
+    status: PIPELINE_STATUS.NEEDS_VERIFICATION,
+    title: "Needs Verification",
+    accent: "border-t-orange-500",
+  },
   { status: PIPELINE_STATUS.SUBMITTED, title: "Submitted", accent: "border-t-emerald-500" },
 ];
 
@@ -20,7 +25,7 @@ export function ApplicationBoard({
   onLoadMore?: () => void;
 }) {
   return (
-    <div className="grid gap-4 md:grid-cols-5">
+    <div className="grid gap-4 md:grid-cols-3 xl:grid-cols-6">
       {BOARD_COLUMNS.map((column) => {
         const columnItems = applications.filter((item) => item.status === column.status);
         return (
@@ -66,6 +71,12 @@ export function ApplicationBoard({
                           <span className="rounded bg-zinc-900 px-1.5 py-0.5 font-mono text-zinc-400">
                             {application.apply_method}
                           </span>
+                          {application.submit_attempted &&
+                            application.status !== PIPELINE_STATUS.SUBMITTED && (
+                              <span className="rounded bg-orange-500/20 px-1.5 py-0.5 font-medium text-orange-300">
+                                Unverified
+                              </span>
+                            )}
                           {application.status === PIPELINE_STATUS.SUBMITTED &&
                             application.prepared_answers.some(
                               (item) =>

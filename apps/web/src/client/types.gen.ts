@@ -25,6 +25,8 @@ export type ApplicationRead = {
     prepared_answers: Array<PreparedAnswerItem>;
     missing_fields: Array<string>;
     idempotency_key: string;
+    submit_attempted?: boolean;
+    submit_attempted_at?: string | null;
     submitted_at: string | null;
     follow_up_at: string | null;
     notes: string;
@@ -163,6 +165,7 @@ export type DashboardSummary = {
     total_jobs: number;
     review_queue_count: number;
     needs_input_count: number;
+    needs_verification_count?: number;
     submitted_count: number;
     failed_count: number;
     follow_ups_due_count: number;
@@ -309,7 +312,7 @@ export type PipelineRunResponse = {
     queued_for_review_count: number;
 };
 
-export type PipelineStatus = 'discovered' | 'matched' | 'drafted' | 'needs_input' | 'queued' | 'submitted' | 'failed' | 'unknown';
+export type PipelineStatus = 'discovered' | 'matched' | 'drafted' | 'needs_input' | 'needs_verification' | 'queued' | 'submitted' | 'failed' | 'unknown';
 
 export type PreparedAnswerItem = {
     key: string;
@@ -467,6 +470,12 @@ export type SourceSubscriptionRead = {
     last_job_count: number;
     last_error: string | null;
     created_at: string;
+};
+
+export type SubmitAttemptResolution = 'submitted' | 'not_submitted';
+
+export type SubmitAttemptResolutionRequest = {
+    resolution: SubmitAttemptResolution;
 };
 
 export type SyncSourcesRequest = {
@@ -1764,6 +1773,36 @@ export type RunApplicationFormApiV1ApplicationsApplicationIdRunFormPostResponses
 };
 
 export type RunApplicationFormApiV1ApplicationsApplicationIdRunFormPostResponse = RunApplicationFormApiV1ApplicationsApplicationIdRunFormPostResponses[keyof RunApplicationFormApiV1ApplicationsApplicationIdRunFormPostResponses];
+
+export type ResolveSubmitAttemptApiV1ApplicationsApplicationIdSubmitAttemptResolutionPostData = {
+    body: SubmitAttemptResolutionRequest;
+    headers?: {
+        authorization?: string | null;
+    };
+    path: {
+        application_id: string;
+    };
+    query?: never;
+    url: '/api/v1/applications/{application_id}/submit-attempt-resolution';
+};
+
+export type ResolveSubmitAttemptApiV1ApplicationsApplicationIdSubmitAttemptResolutionPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ResolveSubmitAttemptApiV1ApplicationsApplicationIdSubmitAttemptResolutionPostError = ResolveSubmitAttemptApiV1ApplicationsApplicationIdSubmitAttemptResolutionPostErrors[keyof ResolveSubmitAttemptApiV1ApplicationsApplicationIdSubmitAttemptResolutionPostErrors];
+
+export type ResolveSubmitAttemptApiV1ApplicationsApplicationIdSubmitAttemptResolutionPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: ApplicationRead;
+};
+
+export type ResolveSubmitAttemptApiV1ApplicationsApplicationIdSubmitAttemptResolutionPostResponse = ResolveSubmitAttemptApiV1ApplicationsApplicationIdSubmitAttemptResolutionPostResponses[keyof ResolveSubmitAttemptApiV1ApplicationsApplicationIdSubmitAttemptResolutionPostResponses];
 
 export type TriggerAutoApplyApiV1ApplicationsAutoApplyPostData = {
     body: AutoApplyRequest;

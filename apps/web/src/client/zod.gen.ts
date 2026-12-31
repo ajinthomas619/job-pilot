@@ -29,6 +29,7 @@ export const zApplicationRead = z.object({
         'matched',
         'drafted',
         'needs_input',
+        'needs_verification',
         'queued',
         'submitted',
         'failed',
@@ -60,6 +61,11 @@ export const zApplicationRead = z.object({
     })),
     missing_fields: z.array(z.string()),
     idempotency_key: z.string(),
+    submit_attempted: z.boolean().optional().default(false),
+    submit_attempted_at: z.union([
+        z.string().datetime(),
+        z.null()
+    ]).optional(),
     submitted_at: z.union([
         z.string().datetime(),
         z.null()
@@ -187,6 +193,7 @@ export const zApplicationUpdate = z.object({
             'matched',
             'drafted',
             'needs_input',
+            'needs_verification',
             'queued',
             'submitted',
             'failed',
@@ -428,6 +435,7 @@ export const zDashboardSummary = z.object({
     total_jobs: z.number().int(),
     review_queue_count: z.number().int(),
     needs_input_count: z.number().int(),
+    needs_verification_count: z.number().int().optional().default(0),
     submitted_count: z.number().int(),
     failed_count: z.number().int(),
     follow_ups_due_count: z.number().int()
@@ -520,6 +528,7 @@ export const zFormFillResponse = z.object({
         'matched',
         'drafted',
         'needs_input',
+        'needs_verification',
         'queued',
         'submitted',
         'failed',
@@ -732,6 +741,7 @@ export const zPipelineStatus = z.enum([
     'matched',
     'drafted',
     'needs_input',
+    'needs_verification',
     'queued',
     'submitted',
     'failed',
@@ -1036,6 +1046,15 @@ export const zSourceSubscriptionRead = z.object({
     created_at: z.string().datetime()
 });
 
+export const zSubmitAttemptResolution = z.enum([
+    'submitted',
+    'not_submitted'
+]);
+
+export const zSubmitAttemptResolutionRequest = z.object({
+    resolution: zSubmitAttemptResolution
+});
+
 export const zSyncSourcesRequest = z.object({
     greenhouse_boards: z.array(z.string()).optional(),
     lever_sites: z.array(z.string()).optional(),
@@ -1204,6 +1223,8 @@ export const zDraftApplicationEmailApiV1ApplicationsApplicationIdDraftEmailPostR
 export const zSendApplicationEmailApiV1ApplicationsApplicationIdSendEmailPostResponse = zSendEmailResponse;
 
 export const zRunApplicationFormApiV1ApplicationsApplicationIdRunFormPostResponse = zFormFillResponse;
+
+export const zResolveSubmitAttemptApiV1ApplicationsApplicationIdSubmitAttemptResolutionPostResponse = zApplicationRead;
 
 export const zTriggerAutoApplyApiV1ApplicationsAutoApplyPostResponse = zAutoApplyResponse;
 

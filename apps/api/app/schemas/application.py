@@ -2,7 +2,12 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.schemas.common import ApplyMethod, LogLevel, PipelineStatus
+from app.schemas.common import (
+    ApplyMethod,
+    LogLevel,
+    PipelineStatus,
+    SubmitAttemptResolution,
+)
 from app.schemas.job import JobPostingRead
 
 
@@ -30,6 +35,8 @@ class ApplicationRead(BaseModel):
     prepared_answers: list[PreparedAnswerItem]
     missing_fields: list[str]
     idempotency_key: str
+    submit_attempted: bool = False
+    submit_attempted_at: datetime | None = None
     submitted_at: datetime | None
     follow_up_at: datetime | None
     notes: str
@@ -78,9 +85,16 @@ class DashboardSummary(BaseModel):
     total_jobs: int
     review_queue_count: int
     needs_input_count: int
+    needs_verification_count: int = 0
     submitted_count: int
     failed_count: int
     follow_ups_due_count: int
+
+
+class SubmitAttemptResolutionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    resolution: SubmitAttemptResolution
 
 
 class FormFillResponse(BaseModel):

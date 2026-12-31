@@ -85,6 +85,8 @@ def evaluate_auto_apply_gate(
         return AutoApplyGateDecision(False, AutoApplyReason.AUTO_APPLY_DISABLED.value)
     if application.status == PipelineStatus.SUBMITTED.value or application.submitted_at is not None:
         return AutoApplyGateDecision(False, AutoApplyReason.ALREADY_SUBMITTED.value)
+    if application.submit_attempted:
+        return AutoApplyGateDecision(False, AutoApplyReason.SUBMIT_ATTEMPT_UNVERIFIED.value)
     if ApplyMethod(application.apply_method) == ApplyMethod.MANUAL:
         return AutoApplyGateDecision(False, AutoApplyReason.MANUAL_METHOD_REQUIRES_USER.value)
     if job.scam_flags:
@@ -128,6 +130,7 @@ async def run_auto_apply(
                     PipelineStatus.MATCHED.value,
                     PipelineStatus.DRAFTED.value,
                     PipelineStatus.QUEUED.value,
+                    PipelineStatus.NEEDS_VERIFICATION.value,
                 ]
             ),
         )

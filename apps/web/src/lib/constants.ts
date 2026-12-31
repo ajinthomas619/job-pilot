@@ -1,15 +1,32 @@
-import type { ApplyMethod, JobSourceType, PipelineStatus, UserRole } from "@/lib/api";
+import type {
+  ApplicationRead,
+  ApplyMethod,
+  JobSourceType,
+  PipelineStatus,
+  UserRole,
+} from "@/lib/api";
 
 export const PIPELINE_STATUS: Record<Uppercase<PipelineStatus>, PipelineStatus> = {
   DISCOVERED: "discovered",
   MATCHED: "matched",
   DRAFTED: "drafted",
   NEEDS_INPUT: "needs_input",
+  NEEDS_VERIFICATION: "needs_verification",
   QUEUED: "queued",
   SUBMITTED: "submitted",
   FAILED: "failed",
   UNKNOWN: "unknown",
 };
+
+export function hasUnresolvedSubmitAttempt(
+  application: Pick<ApplicationRead, "submit_attempted" | "status" | "submitted_at">
+): boolean {
+  return Boolean(
+    application.submit_attempted &&
+    application.status !== PIPELINE_STATUS.SUBMITTED &&
+    (application.submitted_at === null || application.submitted_at === undefined)
+  );
+}
 
 export const APPLY_METHOD: Record<Uppercase<ApplyMethod>, ApplyMethod> = {
   AUTO_EMAIL: "auto_email",

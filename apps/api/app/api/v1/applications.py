@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import or_, select
@@ -15,6 +15,7 @@ from app.core.constants import ApplicationEvent, PreparedAnswerKey
 from app.core.db import get_db
 from app.core.storage import S3Storage, get_storage
 from app.models.application import Application, ApplicationLog
+from app.models.automation import AutomationSession
 from app.models.job import JobPosting
 from app.models.profile import Profile, ScreeningAnswer
 from app.models.template import EmailTemplate
@@ -28,8 +29,10 @@ from app.schemas.application import (
     PreparedAnswerItem,
     RunMatchingRequest,
     RunMatchingResponse,
+    SubmitAttemptResolutionRequest,
 )
 from app.schemas.auth import AutoApplyRequest, AutoApplyResponse
+from app.schemas.automation import ACTIVE_SESSION_STATES
 from app.schemas.common import (
     ApplicationSortBy,
     ApplyMethod,
@@ -39,12 +42,17 @@ from app.schemas.common import (
     RemoteType,
     RoleCategory,
     RoleDomain,
+    SubmitAttemptResolution,
 )
 from app.schemas.job import JobPostingRead
 from app.schemas.template import DraftEmailRequest, DraftEmailResponse, SendEmailResponse
 from app.services.auto_apply import run_auto_apply
 from app.services.dashboard import get_user_dashboard_summary
 from app.services.matching import evaluate_job_match
+from app.services.submit_guard import (
+    has_unresolved_submit_attempt,
+    submit_blocked_detail,
+)
 from app.services.templates import (
     DEFAULT_BODY_TEMPLATE,
     DEFAULT_SUBJECT_TEMPLATE,
@@ -73,6 +81,8 @@ def _to_application_read(app_row: Application, job: JobPosting | None) -> Applic
         ],
         missing_fields=list(app_row.missing_fields),
         idempotency_key=app_row.idempotency_key,
+        submit_attempted=bool(app_row.submit_attempted),
+        submit_attempted_at=app_row.submit_attempted_at,
         submitted_at=app_row.submitted_at,
         follow_up_at=app_row.follow_up_at,
         notes=app_row.notes,
@@ -241,9 +251,27 @@ async def update_application(
             and payload.status == PipelineStatus.SUBMITTED
         ):
             raise HTTPException(status_code=409, detail="Application already submitted")
+        if (
+            has_unresolved_submit_attempt(app_row)
+            and payload.status
+            not in (PipelineStatus.SUBMITTED, PipelineStatus.NEEDS_VERIFICATION)
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Submit attempt is unresolved. Resolve it via "
+                    f"POST /api/v1/applications/{app_row.id}/submit-attempt-resolution "
+                    "(resolution='submitted' or 'not_submitted') before changing status."
+                ),
+            )
+        had_submit_attempt = bool(app_row.submit_attempted)
         app_row.status = payload.status.value
         if payload.status == PipelineStatus.SUBMITTED and app_row.submitted_at is None:
             app_row.submitted_at = datetime.now(UTC)
+            app_row.follow_up_at = app_row.follow_up_at or (
+                datetime.now(UTC) + timedelta(days=7)
+            )
+            app_row.missing_fields = []
             app_row.prepared_answers = {
                 **app_row.prepared_answers,
                 PreparedAnswerKey.SUBMISSION_MODE.value: "manual_user_marked",
@@ -262,6 +290,16 @@ async def update_application(
                 detail=detail_msg,
             )
         )
+        if had_submit_attempt and payload.status == PipelineStatus.SUBMITTED:
+            db.add(
+                ApplicationLog(
+                    user_id=user.id,
+                    application_id=app_row.id,
+                    level=LogLevel.INFO.value,
+                    event=ApplicationEvent.SUBMIT_ATTEMPT_RESOLVED.value,
+                    detail="Submit attempt resolved as submitted by user via status update",
+                )
+            )
 
     if payload.notes is not None:
         app_row.notes = payload.notes
@@ -317,6 +355,9 @@ async def draft_application_email(
     if row is None:
         raise HTTPException(status_code=404, detail="Application not found")
     app_row, job = row
+
+    if has_unresolved_submit_attempt(app_row):
+        raise HTTPException(status_code=409, detail=submit_blocked_detail(app_row))
 
     subj_tpl = DEFAULT_SUBJECT_TEMPLATE
     body_tpl = DEFAULT_BODY_TEMPLATE
@@ -476,6 +517,27 @@ async def run_application_form(
     if app_row.status == PipelineStatus.SUBMITTED.value or app_row.submitted_at is not None:
         raise HTTPException(status_code=409, detail="Application already submitted")
 
+    if (
+        ApplyMethod(app_row.apply_method) != ApplyMethod.MANUAL
+        and has_unresolved_submit_attempt(app_row)
+    ):
+        detail_msg = submit_blocked_detail(app_row)
+        active_sid = await db.scalar(
+            select(AutomationSession.id)
+            .where(
+                AutomationSession.application_id == app_row.id,
+                AutomationSession.user_id == user.id,
+                AutomationSession.state.in_([s.value for s in ACTIVE_SESSION_STATES]),
+            )
+            .limit(1)
+        )
+        if active_sid is not None:
+            detail_msg += (
+                f" Active CAPTCHA session {active_sid} also exists — finish or cancel it "
+                "in the CAPTCHA console."
+            )
+        raise HTTPException(status_code=409, detail=detail_msg)
+
     ans_res = await db.execute(
         select(ScreeningAnswer).where(ScreeningAnswer.user_id == user.id)
     )
@@ -504,6 +566,136 @@ async def run_application_form(
         message=result.message,
         captcha_session_id=result.captcha_session_id,
     )
+
+
+@router.post(
+    "/applications/{application_id}/submit-attempt-resolution",
+    response_model=ApplicationRead,
+)
+async def resolve_submit_attempt(
+    application_id: str,
+    payload: SubmitAttemptResolutionRequest,
+    current: tuple[User, Profile] = Depends(require_permission(Permission.APPLICATIONS_WRITE)),
+    db: AsyncSession = Depends(get_db),
+) -> ApplicationRead:
+    """Explicit human resolution of an unverified submit attempt.
+
+    - resolution='submitted': human confirmed with the employer; mark submitted.
+    - resolution='not_submitted': human checked and confirmed no submission arrived;
+      clear submit_attempted atomically so exactly one future retry is permitted.
+    """
+    user, _ = current
+    app_row = (
+        await db.execute(
+            select(Application)
+            .where(Application.id == application_id, Application.user_id == user.id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if app_row is None:
+        raise HTTPException(status_code=404, detail="Application not found")
+
+    now = datetime.now(UTC)
+    already_submitted = (
+        app_row.status == PipelineStatus.SUBMITTED.value or app_row.submitted_at is not None
+    )
+
+    if payload.resolution == SubmitAttemptResolution.SUBMITTED:
+        if already_submitted:
+            await db.commit()
+            job = await db.get(JobPosting, app_row.job_id)
+            return _to_application_read(app_row, job)
+        was_attempted = bool(app_row.submit_attempted)
+        app_row.status = PipelineStatus.SUBMITTED.value
+        app_row.submitted_at = now
+        app_row.follow_up_at = app_row.follow_up_at or (now + timedelta(days=7))
+        app_row.missing_fields = []
+        app_row.prepared_answers = {
+            **app_row.prepared_answers,
+            PreparedAnswerKey.SUBMISSION_MODE.value: "manual_user_marked",
+        }
+        db.add(
+            ApplicationLog(
+                user_id=user.id,
+                application_id=app_row.id,
+                level=LogLevel.INFO.value,
+                event=ApplicationEvent.SUBMIT_ATTEMPT_RESOLVED.value,
+                detail="Submit attempt resolved by user: confirmed submitted on employer side",
+            )
+        )
+        if was_attempted:
+            db.add(
+                ApplicationLog(
+                    user_id=user.id,
+                    application_id=app_row.id,
+                    level=LogLevel.INFO.value,
+                    event=ApplicationEvent.STATUS_CHANGED.value,
+                    detail="Status updated to submitted (submit attempt resolved)",
+                )
+            )
+        await db.commit()
+        await db.refresh(app_row)
+        job = await db.get(JobPosting, app_row.job_id)
+        return _to_application_read(app_row, job)
+
+    # resolution == NOT_SUBMITTED
+    if already_submitted:
+        raise HTTPException(
+            status_code=409,
+            detail="Application is already marked submitted; cannot clear submit attempt",
+        )
+    if not app_row.submit_attempted:
+        # Idempotent: already clear.
+        await db.commit()
+        job = await db.get(JobPosting, app_row.job_id)
+        return _to_application_read(app_row, job)
+
+    resuming_sid = await db.scalar(
+        select(AutomationSession.id)
+        .where(
+            AutomationSession.application_id == app_row.id,
+            AutomationSession.user_id == user.id,
+            AutomationSession.state == "resuming",
+        )
+        .limit(1)
+    )
+    if resuming_sid is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"A CAPTCHA session ({resuming_sid}) is actively resuming. Wait for it "
+                "to finish or cancel it before allowing a retry."
+            ),
+        )
+
+    cleaned_answers = dict(app_row.prepared_answers or {})
+    cleaned_answers.pop(PreparedAnswerKey.SUBMIT_ATTEMPT_OUTCOME.value, None)
+    app_row.submit_attempted = False
+    app_row.submit_attempted_at = None
+    app_row.status = (
+        PipelineStatus.MATCHED.value
+        if app_row.filter_passed
+        else PipelineStatus.DISCOVERED.value
+    )
+    app_row.missing_fields = []
+    app_row.prepared_answers = cleaned_answers
+    app_row.updated_at = now
+    db.add(
+        ApplicationLog(
+            user_id=user.id,
+            application_id=app_row.id,
+            level=LogLevel.INFO.value,
+            event=ApplicationEvent.SUBMIT_ATTEMPT_RESOLVED.value,
+            detail=(
+                "Submit attempt resolved by user: confirmed NOT submitted; "
+                "submit_attempted cleared, retry allowed"
+            ),
+        )
+    )
+    await db.commit()
+    await db.refresh(app_row)
+    job = await db.get(JobPosting, app_row.job_id)
+    return _to_application_read(app_row, job)
 
 
 @router.post("/applications/auto-apply", response_model=AutoApplyResponse)

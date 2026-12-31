@@ -20,11 +20,13 @@ import {
   type RemoteType,
   type RoleCategory,
   type RoleDomain,
+  type SubmitAttemptResolution,
   draftApplicationEmailApiV1ApplicationsApplicationIdDraftEmailPost,
   getApplicationLogsApiV1ApplicationsApplicationIdLogsGet,
   getDashboardSummaryApiV1DashboardSummaryGet,
   listApplicationsApiV1ApplicationsGet,
   listTemplatesApiV1TemplatesGet,
+  resolveSubmitAttemptApiV1ApplicationsApplicationIdSubmitAttemptResolutionPost,
   runApplicationFormApiV1ApplicationsApplicationIdRunFormPost,
   runMatchingApiV1ApplicationsMatchPost,
   runPipelineNowApiV1PipelineRunPost,
@@ -35,6 +37,7 @@ import {
   zRunMatchingRequest,
 } from "@/lib/api";
 import { PIPELINE_STATUS } from "@/lib/constants";
+import { extractApiErrorMessage } from "@/lib/captcha";
 import { validateWithZod } from "@/lib/validation";
 
 const PAGE_SIZE = 200;
@@ -145,8 +148,12 @@ export default function DashboardPage() {
       if (summaryResponse.data) setSummary(summaryResponse.data);
       if (templatesResponse.data) setTemplates(templatesResponse.data);
       if (applicationsResponse.data) {
-        setApplications(applicationsResponse.data);
-        setHasMore(applicationsResponse.data.length === PAGE_SIZE);
+        const list = applicationsResponse.data;
+        setApplications(list);
+        setSelectedApplication((prev) =>
+          prev ? (list.find((item) => item.id === prev.id) ?? prev) : null
+        );
+        setHasMore(list.length === PAGE_SIZE);
       }
     } catch (error) {
       setStatusMessage(error instanceof Error ? error.message : "Failed to load dashboard");
@@ -280,8 +287,42 @@ export default function DashboardPage() {
       body: { status: PIPELINE_STATUS.SUBMITTED },
     });
     if (response.data) {
+      const updated = response.data;
+      setSelectedApplication((prev) => (prev?.id === updated.id ? updated : prev));
+      setApplications((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
       setStatusMessage("Marked application as submitted.");
       await loadDashboard();
+    } else if (response.error) {
+      setStatusMessage(extractApiErrorMessage(response.error, "Could not mark as applied."));
+    }
+  };
+
+  const handleResolveSubmitAttempt = async (
+    applicationId: string,
+    resolution: SubmitAttemptResolution
+  ) => {
+    const response = await resolveSubmitAttemptApiV1ApplicationsApplicationIdSubmitAttemptResolutionPost({
+      path: { application_id: applicationId },
+      body: { resolution },
+    });
+    if (response.data) {
+      const updated = response.data;
+      setSelectedApplication((prev) => (prev?.id === updated.id ? updated : prev));
+      setApplications((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      setStatusMessage(
+        resolution === "submitted"
+          ? "Confirmed as submitted on the employer side — marked as applied."
+          : "Marked as not submitted — submit-attempt flag cleared, retry is now allowed."
+      );
+      await loadDashboard();
+      const logsResponse = await getApplicationLogsApiV1ApplicationsApplicationIdLogsGet({
+        path: { application_id: applicationId },
+      });
+      if (logsResponse.data) setSelectedLogs(logsResponse.data);
+    } else {
+      setStatusMessage(
+        extractApiErrorMessage(response.error, "Could not resolve submit attempt.")
+      );
     }
   };
 
@@ -349,8 +390,16 @@ export default function DashboardPage() {
           });
         }
         await loadDashboard();
+        if (selectedApplication?.id === applicationId) {
+          const logsResponse = await getApplicationLogsApiV1ApplicationsApplicationIdLogsGet({
+            path: { application_id: applicationId },
+          });
+          if (logsResponse.data) setSelectedLogs(logsResponse.data);
+        }
       } else if (response.error) {
-        setStatusMessage("Form execution failed or already submitted.");
+        setStatusMessage(
+          extractApiErrorMessage(response.error, "Form execution failed or already submitted.")
+        );
       }
     } catch (error) {
       setStatusMessage(error instanceof Error ? error.message : "Failed to run form automation.");
@@ -449,11 +498,16 @@ export default function DashboardPage() {
       )}
 
       {summary && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
           {[
             { label: "Total Jobs", value: summary.total_jobs, tone: "text-white" },
             { label: "Review Queue", value: summary.review_queue_count, tone: "text-sky-400" },
             { label: "Needs Input", value: summary.needs_input_count, tone: "text-amber-400" },
+            {
+              label: "Needs Verification",
+              value: summary.needs_verification_count,
+              tone: "text-orange-400",
+            },
             { label: "Submitted", value: summary.submitted_count, tone: "text-emerald-400" },
             { label: "Failed", value: summary.failed_count, tone: "text-rose-400" },
             { label: "Follow-ups Due", value: summary.follow_ups_due_count, tone: "text-violet-400" },
@@ -492,6 +546,7 @@ export default function DashboardPage() {
               <option value="matched">Matched (Review Queue)</option>
               <option value="drafted">Drafted</option>
               <option value="needs_input">Needs Input</option>
+              <option value="needs_verification">Needs Verification</option>
               <option value="queued">Queued</option>
               <option value="submitted">Submitted</option>
               <option value="failed">Failed</option>
@@ -773,6 +828,7 @@ export default function DashboardPage() {
           onDraftEmail={handleDraftEmail}
           onSaveNotes={handleSaveNotes}
           onRunForm={handleRunForm}
+          onResolveSubmitAttempt={handleResolveSubmitAttempt}
           onClose={() => setSelectedApplication(null)}
         />
       )}

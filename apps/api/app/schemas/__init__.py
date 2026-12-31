@@ -7,6 +7,7 @@ from app.schemas.application import (
     PreparedAnswerItem,
     RunMatchingRequest,
     RunMatchingResponse,
+    SubmitAttemptResolutionRequest,
 )
 from app.schemas.auth import (
     AuthLoginRequest,
@@ -27,6 +28,7 @@ from app.schemas.common import (
     MessageResponse,
     PipelineStatus,
     RemoteType,
+    SubmitAttemptResolution,
 )
 from app.schemas.job import (
     ImapConfigCreate,
@@ -103,6 +105,8 @@ __all__ = [
     "SkillExperienceItem",
     "SourceSubscriptionCreate",
     "SourceSubscriptionRead",
+    "SubmitAttemptResolution",
+    "SubmitAttemptResolutionRequest",
     "SyncSourcesRequest",
     "SyncSourcesResponse",
     "UserRole",

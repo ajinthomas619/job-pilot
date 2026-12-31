@@ -1,12 +1,17 @@
 import { VirtualList } from "@/components/VirtualList";
 import type { ApplicationRead, PipelineStatus } from "@/lib/api";
-import { APPLY_METHOD, PIPELINE_STATUS } from "@/lib/constants";
+import {
+  APPLY_METHOD,
+  PIPELINE_STATUS,
+  hasUnresolvedSubmitAttempt,
+} from "@/lib/constants";
 
 const STATUS_BADGE_CLASS: Record<PipelineStatus, string> = {
   discovered: "bg-slate-800 text-slate-300",
   matched: "bg-sky-950 text-sky-300 border border-sky-800",
   drafted: "bg-indigo-950 text-indigo-300 border border-indigo-800",
   needs_input: "bg-amber-950 text-amber-300 border border-amber-800",
+  needs_verification: "bg-orange-950 text-orange-300 border border-orange-800",
   queued: "bg-purple-950 text-purple-300 border border-purple-800",
   submitted: "bg-emerald-950 text-emerald-300 border border-emerald-800",
   failed: "bg-rose-950 text-rose-300 border border-rose-800",
@@ -87,15 +92,22 @@ export function ApplicationTable({
               >
                 {application.status}
               </span>
-              {application.missing_fields.length > 0 && (
-                <div className="mt-0.5 truncate text-[10px] text-amber-300">
-                  Missing: {application.missing_fields.join(", ")}
+              {hasUnresolvedSubmitAttempt(application) ? (
+                <div className="mt-0.5 truncate text-[10px] font-medium text-orange-300">
+                  Submit attempted — check portal
                 </div>
+              ) : (
+                application.missing_fields.length > 0 && (
+                  <div className="mt-0.5 truncate text-[10px] text-amber-300">
+                    Missing: {application.missing_fields.join(", ")}
+                  </div>
+                )
               )}
             </div>
             <div className="col-span-3 flex items-center justify-end gap-1.5">
               {application.apply_method === APPLY_METHOD.AUTO_EMAIL &&
-                application.status !== PIPELINE_STATUS.SUBMITTED && (
+                application.status !== PIPELINE_STATUS.SUBMITTED &&
+                !hasUnresolvedSubmitAttempt(application) && (
                   <>
                     <button
                       type="button"
@@ -119,8 +131,18 @@ export function ApplicationTable({
                 application.status !== PIPELINE_STATUS.SUBMITTED && (
                   <button
                     type="button"
+                    disabled={
+                      application.apply_method !== APPLY_METHOD.MANUAL &&
+                      hasUnresolvedSubmitAttempt(application)
+                    }
+                    title={
+                      application.apply_method !== APPLY_METHOD.MANUAL &&
+                      hasUnresolvedSubmitAttempt(application)
+                        ? "Submit was already attempted and is unconfirmed. Open Inspect to resolve before retrying."
+                        : undefined
+                    }
                     onClick={() => void onRunForm(application.id)}
-                    className="rounded bg-indigo-700 px-2 py-1 text-xs font-medium text-white hover:bg-indigo-600"
+                    className="rounded bg-indigo-700 px-2 py-1 text-xs font-medium text-white hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     {application.apply_method === APPLY_METHOD.MANUAL ? "Prepare" : "Fill"}
                   </button>

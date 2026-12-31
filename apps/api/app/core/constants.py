@@ -14,6 +14,7 @@ class PreparedAnswerKey(StrEnum):
     SUBMISSION_CONFIRMATION = "submission_confirmation"
     SUBMISSION_FILLED_FIELDS = "submission_filled_fields"
     SUBMISSION_MODE = "submission_mode"
+    SUBMIT_ATTEMPT_OUTCOME = "submit_attempt_outcome"
 
 
 class ApplicationEvent(StrEnum):
@@ -39,6 +40,9 @@ class ApplicationEvent(StrEnum):
     CAPTCHA_EXPIRED = "captcha_expired"
     CAPTCHA_FAILED = "captcha_failed"
     CAPTCHA_INTERRUPTED = "captcha_interrupted"
+    SUBMIT_ATTEMPTED = "submit_attempted"
+    SUBMIT_VERIFICATION_REQUIRED = "submit_verification_required"
+    SUBMIT_ATTEMPT_RESOLVED = "submit_attempt_resolved"
 
 
 class AutoApplyReason(StrEnum):
@@ -48,6 +52,7 @@ class AutoApplyReason(StrEnum):
     MATCH_SCORE_BELOW_THRESHOLD = "match_score_below_threshold"
     MISSING_REQUIRED_FIELDS = "missing_required_fields"
     DUPLICATE_APPLICATION = "duplicate_application"
+    SUBMIT_ATTEMPT_UNVERIFIED = "submit_attempt_unverified"
     DAILY_LIMIT_REACHED = "daily_limit_reached"
     ROLE_DOMAIN_EXCLUDED = "role_domain_excluded"
     ROLE_CATEGORY_EXCLUDED = "role_category_excluded"

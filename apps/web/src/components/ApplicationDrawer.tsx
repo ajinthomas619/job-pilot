@@ -8,9 +8,11 @@ import {
   type ApplicationRead,
   type AutomationSessionRead,
   type EmailTemplateRead,
+  type SubmitAttemptResolution,
   getApplicationProofApiV1ApplicationsApplicationIdProofGet,
   listApplicationAutomationSessions,
 } from "@/lib/api";
+import { hasUnresolvedSubmitAttempt } from "@/lib/constants";
 import {
   PROVIDER_LABELS,
   SESSION_STATE_BADGE_CLASSES,
@@ -27,6 +29,7 @@ export function ApplicationDrawer({
   onDraftEmail,
   onSaveNotes,
   onRunForm,
+  onResolveSubmitAttempt,
   onClose,
 }: {
   application: ApplicationRead;
@@ -35,6 +38,10 @@ export function ApplicationDrawer({
   onDraftEmail: (applicationId: string, templateId?: string, autoPick?: boolean) => Promise<void>;
   onSaveNotes: (applicationId: string, notes: string, followUpAt: string | null) => Promise<void>;
   onRunForm?: (applicationId: string) => Promise<void>;
+  onResolveSubmitAttempt?: (
+    applicationId: string,
+    resolution: SubmitAttemptResolution
+  ) => Promise<void>;
   onClose: () => void;
 }) {
   const [selectedTemplateMode, setSelectedTemplateMode] = useState<string>("auto");
@@ -46,7 +53,9 @@ export function ApplicationDrawer({
   const [proofError, setProofError] = useState<string | null>(null);
   const [captchaSessions, setCaptchaSessions] = useState<AutomationSessionRead[]>([]);
   const [rerunningForm, setRerunningForm] = useState<boolean>(false);
+  const [resolvingAttempt, setResolvingAttempt] = useState<boolean>(false);
   const captchaRequired = application.missing_fields.includes("captcha_required");
+  const unresolvedAttempt = hasUnresolvedSubmitAttempt(application);
   const activeCaptchaSession = captchaSessions.find((item) => !isSessionTerminal(item.state)) ?? null;
 
   useEffect(() => {
@@ -143,6 +152,74 @@ export function ApplicationDrawer({
       </div>
 
       <div className="mt-5 space-y-5 text-sm">
+        {unresolvedAttempt && (
+          <section className="space-y-3 rounded-lg border border-orange-700/70 bg-orange-950/30 p-4">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wide text-orange-200">
+                Submit Attempted — Unverified
+              </span>
+              <span className="rounded bg-orange-500/20 px-2 py-0.5 text-[10px] font-semibold text-orange-200">
+                Reruns blocked
+              </span>
+            </div>
+            <p className="text-xs text-orange-100/90">
+              Submit was clicked or attempted at{" "}
+              <span className="font-semibold text-white">
+                {formatDateTime(application.submit_attempted_at ?? null)}
+              </span>
+              , but JobPilot could not confirm submission (CAPTCHA reappeared, timeout, cancel, or
+              browser crash). Running again could submit twice.
+            </p>
+            <p className="text-xs text-orange-100/80">
+              Check the employer portal and your inbox/spam first. Review the proof screenshot below
+              if available, then resolve this attempt:
+            </p>
+            {activeCaptchaSession && (
+              <p className="rounded border border-amber-800/60 bg-amber-950/40 p-2 text-[11px] text-amber-200">
+                A CAPTCHA session is still open — finish or cancel it in the console before marking
+                not submitted.
+              </p>
+            )}
+            {onResolveSubmitAttempt && (
+              <div className="flex flex-col gap-2 pt-1 sm:flex-row">
+                <button
+                  type="button"
+                  disabled={resolvingAttempt}
+                  onClick={() => {
+                    setResolvingAttempt(true);
+                    void onResolveSubmitAttempt(application.id, "submitted").finally(() =>
+                      setResolvingAttempt(false)
+                    );
+                  }}
+                  className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-50"
+                >
+                  I verified it was submitted
+                </button>
+                <button
+                  type="button"
+                  disabled={resolvingAttempt || activeCaptchaSession !== null}
+                  onClick={() => {
+                    if (
+                      !window.confirm(
+                        "Only confirm this if you checked the employer portal and email and are sure no application was received. Allowing a retry can submit a duplicate if the first attempt actually succeeded. Continue?"
+                      )
+                    ) {
+                      return;
+                    }
+                    setResolvingAttempt(true);
+                    void onResolveSubmitAttempt(application.id, "not_submitted").finally(() =>
+                      setResolvingAttempt(false)
+                    );
+                  }}
+                  className="rounded-lg border border-orange-600/70 bg-orange-950/60 px-3 py-2 text-xs font-semibold text-orange-100 transition hover:bg-orange-900/50 disabled:opacity-50"
+                >
+                  Checked — not submitted, allow retry
+                </button>
+              </div>
+            )}
+          </section>
+        )}
+
         {(activeCaptchaSession || captchaRequired || captchaSessions.length > 0) && (
           <section className="space-y-3 rounded-lg border border-amber-900/50 bg-amber-950/20 p-4">
             <div className="flex items-center justify-between">
@@ -180,7 +257,7 @@ export function ApplicationDrawer({
                   previous session may have expired or been interrupted). Expired and interrupted
                   sessions never auto-resume.
                 </p>
-                {onRunForm && (
+                {onRunForm && !unresolvedAttempt && (
                   <button
                     type="button"
                     disabled={rerunningForm}
@@ -224,6 +301,7 @@ export function ApplicationDrawer({
         )}
 
         {(application.status === "submitted" ||
+          application.submit_attempted ||
           submissionMode ||
           hasProofScreenshot ||
           submissionConfirmation) && (
@@ -232,7 +310,11 @@ export function ApplicationDrawer({
               <span className="text-xs font-semibold uppercase text-slate-400">
                 Submission Verification &amp; Proof
               </span>
-              {submissionMode === "simulated_dev_mode" ? (
+              {unresolvedAttempt ? (
+                <span className="rounded bg-orange-500/20 px-2 py-0.5 text-[11px] font-medium text-orange-300">
+                  Attempted — unconfirmed
+                </span>
+              ) : submissionMode === "simulated_dev_mode" ? (
                 <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[11px] font-medium text-amber-300">
                   Simulated (Dev Mode — not sent)
                 </span>

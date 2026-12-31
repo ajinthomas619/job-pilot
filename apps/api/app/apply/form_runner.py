@@ -27,10 +27,19 @@ from app.apply.captcha import (
 )
 from app.apply.form_mapper import CAPTCHA_SELECTORS, is_demographic_or_consent
 from app.core.config import get_settings
-from app.core.constants import PreparedAnswerKey
+from app.core.constants import ApplicationEvent, PreparedAnswerKey
 from app.core.storage import FileStorage
 from app.models.application import Application, ApplicationLog
 from app.schemas.common import LogLevel, PipelineStatus
+from app.services.submit_guard import (
+    POST_SUBMIT_VERIFICATION_MARKER,
+    blocked_or_submitted_result,
+    claim_submit_attempt,
+    has_unresolved_submit_attempt,
+    persist_needs_verification,
+    persist_needs_verification_shielded,
+    submit_blocked_detail,
+)
 
 if TYPE_CHECKING:
     from app.services.captcha_runtime import ResumeCallback
@@ -207,6 +216,19 @@ async def _resume_after_captcha(
             message="Already submitted (idempotency guard)",
         )
 
+    # Never click submit again on a pre-submit resume if a prior attempt is unresolved.
+    if stage != "post_submit" and has_unresolved_submit_attempt(fresh_app):
+        await persist_needs_verification(
+            s_db, fresh_app.id, "submit_attempt_already_claimed"
+        )
+        return FormExecutionResult(
+            status=PipelineStatus.NEEDS_VERIFICATION,
+            dry_run=settings.dry_run,
+            filled_fields=[],
+            missing_fields=[POST_SUBMIT_VERIFICATION_MARKER],
+            message=submit_blocked_detail(fresh_app),
+        )
+
     # Re-check CAPTCHA state right before resuming workflow steps.
     det = await detect_captcha(page)
     if det.active_challenge:
@@ -240,13 +262,17 @@ async def _resume_after_captcha(
                 message=f"Submitted {event_prefix}: {safe_summary}",
             )
 
-        fresh_app.status = PipelineStatus.NEEDS_INPUT.value
-        fresh_app.missing_fields = ["post_submit_verification_required"]
+        now = datetime.now(UTC)
+        fresh_app.submit_attempted = True
+        fresh_app.submit_attempted_at = fresh_app.submit_attempted_at or now
+        fresh_app.status = PipelineStatus.NEEDS_VERIFICATION.value
+        fresh_app.missing_fields = [POST_SUBMIT_VERIFICATION_MARKER]
+        proof_updates: dict[str, str] = {
+            PreparedAnswerKey.SUBMIT_ATTEMPT_OUTCOME.value: "post_submit_unverified_after_captcha",
+        }
         if proof_key:
-            fresh_app.prepared_answers = {
-                **fresh_app.prepared_answers,
-                PreparedAnswerKey.SUBMISSION_PROOF_KEY.value: proof_key,
-            }
+            proof_updates[PreparedAnswerKey.SUBMISSION_PROOF_KEY.value] = proof_key
+        fresh_app.prepared_answers = {**fresh_app.prepared_answers, **proof_updates}
         s_db.add(
             ApplicationLog(
                 user_id=fresh_app.user_id,
@@ -258,10 +284,10 @@ async def _resume_after_captcha(
         )
         await s_db.commit()
         return FormExecutionResult(
-            status=PipelineStatus.NEEDS_INPUT,
+            status=PipelineStatus.NEEDS_VERIFICATION,
             dry_run=False,
             filled_fields=[],
-            missing_fields=["post_submit_verification_required"],
+            missing_fields=[POST_SUBMIT_VERIFICATION_MARKER],
             message=safe_summary,
         )
 
@@ -354,72 +380,88 @@ async def _resume_after_captcha(
     if det_pre_submit.active_challenge:
         raise CaptchaStillActiveError("CAPTCHA reappeared right before submit")
 
-    await submit_button.first.click()
+    # Atomically persist submit_attempted=True (committed) before any click happens.
+    if not await claim_submit_attempt(s_db, fresh_app, event_prefix):
+        return blocked_or_submitted_result(
+            fresh_app, dry_run=settings.dry_run, event_prefix=event_prefix
+        )
+
+    app_id_for_guard = fresh_app.id
+    post_click_failure_reason = "resume_post_click_error"
     try:
-        await page.wait_for_load_state("domcontentloaded", timeout=10000)
-        await page.wait_for_timeout(1500)
-    except PlaywrightError:
-        pass
+        await submit_button.first.click()
+        try:
+            await page.wait_for_load_state("domcontentloaded", timeout=10000)
+            await page.wait_for_timeout(1500)
+        except PlaywrightError:
+            pass
 
-    det_post = await detect_captcha(page)
-    if det_post.active_challenge:
-        # Challenge popped up as a result of clicking submit: never click submit again.
-        raise CaptchaStillActiveError("CAPTCHA reappeared after resume submit click")
+        det_post = await detect_captcha(page)
+        if det_post.active_challenge:
+            # Challenge popped up as a result of clicking submit: never click submit again.
+            post_click_failure_reason = "captcha_reappeared_after_submit"
+            raise CaptchaStillActiveError("CAPTCHA reappeared after resume submit click")
 
-    proof_key = await _save_proof_screenshot(page, fresh_app, storage)
-    verified_submitted, confirmation_summary = await _inspect_post_submit(page, target_url)
-    safe_summary = redact_urls(confirmation_summary, max_length=200)
+        proof_key = await _save_proof_screenshot(page, fresh_app, storage)
+        verified_submitted, confirmation_summary = await _inspect_post_submit(page, target_url)
+        safe_summary = redact_urls(confirmation_summary, max_length=200)
 
-    if not verified_submitted:
-        fresh_app.prepared_answers = {
-            **fresh_app.prepared_answers,
-            PreparedAnswerKey.SUBMISSION_FILLED_FIELDS.value: ", ".join(filled),
-            PreparedAnswerKey.SUBMISSION_MODE.value: "live_browser",
-            PreparedAnswerKey.SUBMISSION_CONFIRMATION.value: safe_summary,
-        }
-        if proof_key:
+        if not verified_submitted:
             fresh_app.prepared_answers = {
                 **fresh_app.prepared_answers,
-                PreparedAnswerKey.SUBMISSION_PROOF_KEY.value: proof_key,
+                PreparedAnswerKey.SUBMISSION_FILLED_FIELDS.value: ", ".join(filled),
+                PreparedAnswerKey.SUBMISSION_MODE.value: "live_browser",
+                PreparedAnswerKey.SUBMISSION_CONFIRMATION.value: safe_summary,
+                PreparedAnswerKey.SUBMIT_ATTEMPT_OUTCOME.value: "post_submit_unverified",
             }
-        fresh_app.status = PipelineStatus.NEEDS_INPUT.value
-        fresh_app.missing_fields = ["post_submit_verification_required"]
+            if proof_key:
+                fresh_app.prepared_answers = {
+                    **fresh_app.prepared_answers,
+                    PreparedAnswerKey.SUBMISSION_PROOF_KEY.value: proof_key,
+                }
+            fresh_app.status = PipelineStatus.NEEDS_VERIFICATION.value
+            fresh_app.missing_fields = [POST_SUBMIT_VERIFICATION_MARKER]
+            s_db.add(
+                ApplicationLog(
+                    user_id=fresh_app.user_id,
+                    application_id=fresh_app.id,
+                    level=LogLevel.WARNING.value,
+                    event=f"{event_prefix}_unverified",
+                    detail=safe_summary,
+                )
+            )
+            await s_db.commit()
+            return FormExecutionResult(
+                status=PipelineStatus.NEEDS_VERIFICATION,
+                dry_run=False,
+                filled_fields=filled,
+                missing_fields=[POST_SUBMIT_VERIFICATION_MARKER],
+                message=safe_summary,
+            )
+
+        _apply_submitted_state(fresh_app, filled, proof_key, safe_summary, page.url)
         s_db.add(
             ApplicationLog(
                 user_id=fresh_app.user_id,
                 application_id=fresh_app.id,
-                level=LogLevel.WARNING.value,
-                event=f"{event_prefix}_unverified",
-                detail=safe_summary,
+                level=LogLevel.INFO.value,
+                event=f"{event_prefix}_submitted",
+                detail=f"Submitted {event_prefix} ({len(filled)} fields) after CAPTCHA — {safe_summary}",
             )
         )
         await s_db.commit()
         return FormExecutionResult(
-            status=PipelineStatus.NEEDS_INPUT,
+            status=PipelineStatus.SUBMITTED,
             dry_run=False,
             filled_fields=filled,
-            missing_fields=["post_submit_verification_required"],
-            message=safe_summary,
+            missing_fields=[],
+            message=f"Submitted {event_prefix}: {safe_summary}",
         )
-
-    _apply_submitted_state(fresh_app, filled, proof_key, safe_summary, page.url)
-    s_db.add(
-        ApplicationLog(
-            user_id=fresh_app.user_id,
-            application_id=fresh_app.id,
-            level=LogLevel.INFO.value,
-            event=f"{event_prefix}_submitted",
-            detail=f"Submitted {event_prefix} ({len(filled)} fields) after CAPTCHA — {safe_summary}",
+    except (Exception, asyncio.CancelledError):
+        await persist_needs_verification_shielded(
+            s_db, app_id_for_guard, post_click_failure_reason
         )
-    )
-    await s_db.commit()
-    return FormExecutionResult(
-        status=PipelineStatus.SUBMITTED,
-        dry_run=False,
-        filled_fields=filled,
-        missing_fields=[],
-        message=f"Submitted {event_prefix}: {safe_summary}",
-    )
+        raise
 
 
 async def run_browser_form(
@@ -483,10 +525,24 @@ async def run_browser_form(
                 captcha_session_id=active_row.id,
             )
 
+    if has_unresolved_submit_attempt(application):
+        await persist_needs_verification(db, application.id, None)
+        await db.refresh(application)
+        return FormExecutionResult(
+            status=PipelineStatus.NEEDS_VERIFICATION,
+            dry_run=settings.dry_run,
+            filled_fields=[],
+            missing_fields=[POST_SUBMIT_VERIFICATION_MARKER],
+            message=submit_blocked_detail(application),
+        )
+
     playwright: Playwright | None = None
     browser: Browser | None = None
     context: BrowserContext | None = None
     browser_transferred = False
+    submit_click_claimed = False
+    app_id_for_guard = application.id
+    post_click_failure_reason = "post_click_error"
 
     async def _try_captcha_handoff(
         page: Page,
@@ -717,8 +773,14 @@ async def run_browser_form(
                 if handoff_res is not None:
                     return handoff_res
                 return await _record_captcha_blocked_without_session(
-                    db, application, event_prefix, filled, settings.dry_run
+                    db, application, event_prefix, filled, settings.dry_run, stage="pre_submit"
                 )
+
+        if not await claim_submit_attempt(db, application, event_prefix):
+            return blocked_or_submitted_result(
+                application, dry_run=settings.dry_run, event_prefix=event_prefix
+            )
+        submit_click_claimed = True
 
         await submit_button.first.click()
         try:
@@ -738,7 +800,7 @@ async def run_browser_form(
                 if handoff_res is not None:
                     return handoff_res
                 return await _record_captcha_blocked_without_session(
-                    db, application, event_prefix, filled, settings.dry_run
+                    db, application, event_prefix, filled, settings.dry_run, stage="post_submit"
                 )
 
         proof_key = await _save_proof_screenshot(page, application, storage)
@@ -752,12 +814,13 @@ async def run_browser_form(
                 PreparedAnswerKey.SUBMISSION_URL.value: sanitize_url(page.url),
                 PreparedAnswerKey.SUBMISSION_CONFIRMATION.value: confirmation_summary,
                 PreparedAnswerKey.SUBMISSION_MODE.value: "live_browser",
+                PreparedAnswerKey.SUBMIT_ATTEMPT_OUTCOME.value: "post_submit_unverified",
             }
             if proof_key:
                 proof_updates[PreparedAnswerKey.SUBMISSION_PROOF_KEY.value] = proof_key
             application.prepared_answers = {**application.prepared_answers, **proof_updates}
-            application.status = PipelineStatus.NEEDS_INPUT.value
-            application.missing_fields = ["post_submit_verification_required"]
+            application.status = PipelineStatus.NEEDS_VERIFICATION.value
+            application.missing_fields = [POST_SUBMIT_VERIFICATION_MARKER]
             db.add(
                 ApplicationLog(
                     user_id=application.user_id,
@@ -769,10 +832,10 @@ async def run_browser_form(
             )
             await db.commit()
             return FormExecutionResult(
-                status=PipelineStatus.NEEDS_INPUT,
+                status=PipelineStatus.NEEDS_VERIFICATION,
                 dry_run=False,
                 filled_fields=filled,
-                missing_fields=["post_submit_verification_required"],
+                missing_fields=[POST_SUBMIT_VERIFICATION_MARKER],
                 message=confirmation_summary,
             )
 
@@ -796,6 +859,14 @@ async def run_browser_form(
             missing_fields=[],
             message=f"Submitted {event_prefix}: {confirmation_summary}",
         )
+    except (Exception, asyncio.CancelledError) as exc:
+        if submit_click_claimed and not browser_transferred:
+            await persist_needs_verification_shielded(
+                db,
+                app_id_for_guard,
+                f"{post_click_failure_reason}:{type(exc).__name__}"[:100],
+            )
+        raise
     finally:
         if not browser_transferred:
             if context is not None:
@@ -812,8 +883,46 @@ async def _record_captcha_blocked_without_session(
     event_prefix: str,
     filled: list[str],
     dry_run: bool,
+    *,
+    stage: str = "pre_submit",
 ) -> FormExecutionResult:
-    """When handoff is at capacity, pause safely without submitting over a live challenge."""
+    """When handoff is at capacity, pause safely without submitting over a live challenge.
+
+    Pre-submit: no submit click happened, so app remains rerunnable needs_input.
+    Post-submit: submit was already clicked, so block reruns pending verification.
+    """
+    if stage == "post_submit":
+        now = datetime.now(UTC)
+        application.submit_attempted = True
+        application.submit_attempted_at = application.submit_attempted_at or now
+        application.status = PipelineStatus.NEEDS_VERIFICATION.value
+        application.missing_fields = [POST_SUBMIT_VERIFICATION_MARKER]
+        application.prepared_answers = {
+            **application.prepared_answers,
+            PreparedAnswerKey.SUBMIT_ATTEMPT_OUTCOME.value: "post_submit_capacity_unavailable",
+        }
+        db.add(
+            ApplicationLog(
+                user_id=application.user_id,
+                application_id=application.id,
+                level=LogLevel.WARNING.value,
+                event=ApplicationEvent.SUBMIT_VERIFICATION_REQUIRED.value,
+                detail="Submit clicked, CAPTCHA blocks confirmation, handoff capacity unavailable",
+            )
+        )
+        await db.commit()
+        return FormExecutionResult(
+            status=PipelineStatus.NEEDS_VERIFICATION,
+            dry_run=dry_run,
+            filled_fields=filled,
+            missing_fields=[POST_SUBMIT_VERIFICATION_MARKER],
+            message=(
+                "Submit clicked but CAPTCHA blocked confirmation and handoff capacity is "
+                "unavailable — check whether your application was received before retrying"
+            ),
+            captcha_session_id=None,
+        )
+
     missing = sorted({*list(application.missing_fields or []), "captcha_required"})
     application.status = PipelineStatus.NEEDS_INPUT.value
     application.missing_fields = missing

@@ -207,4 +207,15 @@ async def test_career_form_greenhouse_upload_and_captcha_stop(tmp_path: Path) ->
         assert res_cap.status == PipelineStatus.NEEDS_INPUT
         assert "captcha_required" in res_cap.missing_fields
 
+    # Cancel and join the background handoff owner loop (and close its browser) before
+    # disposing the shared :memory: StaticPool engine so it cannot race engine.dispose().
+    if res_cap.captcha_session_id:
+        from app.services.captcha import get_captcha_orchestrator
+        from app.services.captcha_runtime import get_captcha_runtime
+
+        await get_captcha_orchestrator().cancel_session(
+            bind=engine, session_id=res_cap.captcha_session_id, user_id="u1"
+        )
+        await get_captcha_runtime().close_all_local()
+
     await engine.dispose()

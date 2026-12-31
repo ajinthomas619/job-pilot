@@ -8,10 +8,16 @@ class PipelineStatus(StrEnum):
     MATCHED = "matched"
     DRAFTED = "drafted"
     NEEDS_INPUT = "needs_input"
+    NEEDS_VERIFICATION = "needs_verification"
     QUEUED = "queued"
     SUBMITTED = "submitted"
     FAILED = "failed"
     UNKNOWN = "unknown"
+
+
+class SubmitAttemptResolution(StrEnum):
+    SUBMITTED = "submitted"
+    NOT_SUBMITTED = "not_submitted"
 
 
 class ApplicationSortBy(StrEnum):

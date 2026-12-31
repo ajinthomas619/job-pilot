@@ -33,6 +33,9 @@ async def get_user_dashboard_summary(db: AsyncSession, user_id: str) -> Dashboar
                 )
             ),
             func.count(case((Application.status == PipelineStatus.NEEDS_INPUT.value, 1))),
+            func.count(
+                case((Application.status == PipelineStatus.NEEDS_VERIFICATION.value, 1))
+            ),
             func.count(case((Application.status == PipelineStatus.SUBMITTED.value, 1))),
             func.count(case((Application.status == PipelineStatus.FAILED.value, 1))),
             func.count(
@@ -45,12 +48,15 @@ async def get_user_dashboard_summary(db: AsyncSession, user_id: str) -> Dashboar
             ),
         ).where(Application.user_id == user_id)
     )
-    review_queue, needs_input, submitted, failed, follow_ups_due = agg_result.one()
+    review_queue, needs_input, needs_verification, submitted, failed, follow_ups_due = (
+        agg_result.one()
+    )
 
     return DashboardSummary(
         total_jobs=int(total_jobs),
         review_queue_count=int(review_queue or 0),
         needs_input_count=int(needs_input or 0),
+        needs_verification_count=int(needs_verification or 0),
         submitted_count=int(submitted or 0),
         failed_count=int(failed or 0),
         follow_ups_due_count=int(follow_ups_due or 0),

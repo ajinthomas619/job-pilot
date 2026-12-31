@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from playwright.async_api import Browser, BrowserContext, Page, Playwright
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import (
@@ -61,6 +61,7 @@ from app.services.captcha_runtime import (
     run_live_interaction,
     wait_close_task_uninterruptible,
 )
+from app.services.submit_guard import persist_needs_verification
 
 logger = logging.getLogger(__name__)
 
@@ -545,6 +546,17 @@ class CaptchaOrchestrator:
                 merged_missing = sorted(
                     {*list(fresh_app.missing_fields), "captcha_required"}
                 )
+            handoff_app_values: dict[str, Any] = {
+                "status": PipelineStatus.NEEDS_INPUT.value,
+                "missing_fields": merged_missing,
+                "updated_at": datetime.now(UTC),
+            }
+            if stage == "post_submit":
+                # Submit was already clicked before a post-submit handoff exists.
+                handoff_app_values["submit_attempted"] = True
+                handoff_app_values["submit_attempted_at"] = func.coalesce(
+                    Application.submit_attempted_at, now
+                )
             upd = await s.execute(
                 update(Application)
                 .where(
@@ -552,11 +564,7 @@ class CaptchaOrchestrator:
                     Application.submitted_at.is_(None),
                     Application.status != PipelineStatus.SUBMITTED.value,
                 )
-                .values(
-                    status=PipelineStatus.NEEDS_INPUT.value,
-                    missing_fields=merged_missing,
-                    updated_at=datetime.now(UTC),
-                )
+                .values(**handoff_app_values)
             )
             app_update_ok = isinstance(upd, CursorResult) and upd.rowcount == 1
             await s.commit()
@@ -567,6 +575,9 @@ class CaptchaOrchestrator:
                 session_id,
                 AutomationSessionState.INTERRUPTED,
                 extra_values={"failure_category": "application_already_submitted"},
+            )
+            await self._sync_application_after_non_success(
+                factory, session_id, "application_already_submitted"
             )
             logger.info(
                 "captcha_handoff_aborted_already_submitted session_id=%s application_id=%s",
@@ -645,10 +656,15 @@ class CaptchaOrchestrator:
                 AutomationSessionState.INTERRUPTED,
                 extra_values={"failure_category": "workflow_interrupted"},
             )
+            await self._sync_application_after_non_success(
+                factory, session_id, "workflow_interrupted"
+            )
             return session_id, False
 
         application.status = PipelineStatus.NEEDS_INPUT.value
         application.missing_fields = merged_missing
+        if stage == "post_submit":
+            application.submit_attempted = True
         logger.info(
             "captcha_handoff_started session_id=%s application_id=%s provider=%s stage=%s owner=%s",
             session_id,
@@ -777,7 +793,10 @@ class CaptchaOrchestrator:
                     )
                 ],
             )
-            return updated if updated is not None else row
+            if updated is not None and AutomationSessionState(updated.state) in TERMINAL_STATES:
+                await self._sync_application_after_non_success(factory, row.id, reason)
+                return updated
+            return row
         return row
 
     async def get_session(
@@ -1039,6 +1058,9 @@ class CaptchaOrchestrator:
                     )
                 ],
             )
+            await self._sync_application_after_non_success(
+                factory, session_id, "verification_timeout"
+            )
             raise InvalidStateTransitionError("CAPTCHA verification window has expired")
         else:
             try:
@@ -1120,6 +1142,10 @@ class CaptchaOrchestrator:
         else:
             await self._runtime.send_relay_signal_best_effort(
                 updated_row.owner_instance_id, session_id, "cancel"
+            )
+        if AutomationSessionState(updated_row.state) in TERMINAL_STATES:
+            await self._sync_application_after_non_success(
+                factory, session_id, "user_cancelled"
             )
         return updated_row
 
@@ -1297,6 +1323,7 @@ class CaptchaOrchestrator:
                 )
             ],
         )
+        await self._sync_application_after_non_success(factory, row.id, reason)
         logger.info(
             "captcha_session_expired session_id=%s failure_category=%s prior_state=%s target=%s",
             row.id,
@@ -1411,6 +1438,9 @@ class CaptchaOrchestrator:
                             )
                         ],
                     )
+                    await self._sync_application_after_non_success(
+                        factory, session_id, "max_verification_attempts_exceeded"
+                    )
                     return False
 
                 details_str = ",".join(
@@ -1495,6 +1525,9 @@ class CaptchaOrchestrator:
                             )
                         ],
                     )
+                    await self._sync_application_after_non_success(
+                        factory, session_id, "verification_timeout"
+                    )
                 else:
                     await self._mark_interrupted_best_effort(factory, session_id, "workflow_interrupted")
                 return False
@@ -1538,7 +1571,7 @@ class CaptchaOrchestrator:
                     raise CaptchaStillActiveError("captcha_required remained after resume")
 
                 now_done = datetime.now(UTC)
-                await self._cas_safe(
+                done_row = await self._cas_safe(
                     factory,
                     session_id,
                     AutomationSessionState.COMPLETED,
@@ -1553,6 +1586,22 @@ class CaptchaOrchestrator:
                         )
                     ],
                 )
+                if done_row is None or AutomationSessionState(done_row.state) != (
+                    AutomationSessionState.COMPLETED
+                ):
+                    # e.g. user_cancelled won the CAS during RESUMING: never leave app rerunnable
+                    # if this resume attempt had already clicked submit.
+                    await self._sync_application_after_non_success(
+                        factory, session_id, "user_cancelled"
+                    )
+                elif result.status == PipelineStatus.NEEDS_VERIFICATION:
+                    await self._sync_application_after_non_success(
+                        factory,
+                        session_id,
+                        None,
+                        allow_when_completed=True,
+                        log_context=f"session_id={session_id} outcome=resume_unverified",
+                    )
                 logger.info(
                     "captcha_session_completed session_id=%s application_status=%s attempts=%d",
                     session_id,
@@ -1578,6 +1627,9 @@ class CaptchaOrchestrator:
                         )
                     ],
                 )
+                await self._sync_application_after_non_success(
+                    factory, session_id, "captcha_reappeared"
+                )
                 return False
             except BrowserDisconnectedError:
                 await self._mark_interrupted_best_effort(factory, session_id, "browser_disconnected")
@@ -1597,6 +1649,9 @@ class CaptchaOrchestrator:
                             detail=f"session_id={session_id} failure_category=resume_timeout",
                         )
                     ],
+                )
+                await self._sync_application_after_non_success(
+                    factory, session_id, "resume_timeout"
                 )
                 return False
             except Exception as exc:  # noqa: BLE001 - intentional best-effort resilience boundary
@@ -1621,6 +1676,9 @@ class CaptchaOrchestrator:
                         )
                     ],
                 )
+                await self._sync_application_after_non_success(
+                    factory, session_id, "resume_failed"
+                )
                 return False
         finally:
             live.lock.release()
@@ -1633,6 +1691,54 @@ class CaptchaOrchestrator:
             await db.commit()
             return row
 
+    async def _sync_application_after_non_success(
+        self,
+        factory: async_sessionmaker[AsyncSession],
+        session_id: str,
+        reason_code: str | None,
+        *,
+        allow_when_completed: bool = False,
+        log_context: str = "",
+    ) -> None:
+        """Best-effort application guard sync when a session ends without confirmed submit.
+
+        Never raises, never mutates session state, never downgrades a submitted app.
+        Only enforces needs_verification when submit_attempted is (or for post_submit
+        stage must be) set on a non-submitted application; pre-submit sessions whose
+        submit_attempted is False keep their rerunnable state untouched.
+        """
+        try:
+            async with self._write_scope(factory), factory() as db:
+                srow = await db.get(AutomationSession, session_id)
+                if srow is None:
+                    await db.commit()
+                    return
+                sstate = AutomationSessionState(srow.state)
+                if sstate not in TERMINAL_STATES:
+                    await db.commit()
+                    return
+                if sstate == AutomationSessionState.COMPLETED and not allow_when_completed:
+                    await db.commit()
+                    return
+                stage = str((srow.checkpoint or {}).get("stage", ""))
+                application_id = srow.application_id
+                ctx = log_context or (
+                    f"session_id={session_id} session_state={sstate.value} stage={stage}"
+                )
+                await persist_needs_verification(
+                    db,
+                    application_id,
+                    reason_code,
+                    mark_attempt_if_missing=(stage == "post_submit"),
+                    log_context=ctx,
+                )
+        except Exception as exc:  # noqa: BLE001 - best-effort guard must never mask session outcome
+            logger.debug(
+                "captcha_app_guard_sync_skipped session_id=%s error=%s",
+                session_id,
+                redact_urls(str(exc), 120),
+            )
+
     async def _mark_interrupted_best_effort(
         self,
         factory: async_sessionmaker[AsyncSession],
@@ -1640,7 +1746,7 @@ class CaptchaOrchestrator:
         reason: str,
     ) -> None:
         try:
-            await self._cas_safe(
+            irow = await self._cas_safe(
                 factory,
                 session_id,
                 AutomationSessionState.INTERRUPTED,
@@ -1655,6 +1761,10 @@ class CaptchaOrchestrator:
                     )
                 ],
             )
+            if irow is not None and AutomationSessionState(irow.state) in TERMINAL_STATES:
+                await self._sync_application_after_non_success(
+                    factory, session_id, reason[:60]
+                )
             logger.info("captcha_session_interrupted session_id=%s reason=%s", session_id, reason)
         except Exception as exc:  # noqa: BLE001 - intentional best-effort resilience boundary
             logger.debug(
