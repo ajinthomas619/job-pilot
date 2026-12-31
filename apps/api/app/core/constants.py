@@ -28,6 +28,17 @@ class ApplicationEvent(StrEnum):
     AUTO_EMAIL_SUBMITTED = "auto_email_submitted"
     MANUAL_ANSWERS_PREPARED = "manual_answers_prepared"
     AUTO_APPLY_QUEUED_FOR_REVIEW = "auto_apply_queued_for_review"
+    CAPTCHA_DETECTED = "captcha_detected"
+    CAPTCHA_HANDOFF_STARTED = "captcha_handoff_started"
+    CAPTCHA_NOTIFICATION_FAILED = "captcha_notification_failed"
+    CAPTCHA_VERIFY_STARTED = "captcha_verify_started"
+    CAPTCHA_VERIFY_FAILED = "captcha_verify_failed"
+    CAPTCHA_VERIFIED = "captcha_verified"
+    CAPTCHA_RESUME_STARTED = "captcha_resume_started"
+    CAPTCHA_RESUMED = "captcha_resumed"
+    CAPTCHA_EXPIRED = "captcha_expired"
+    CAPTCHA_FAILED = "captcha_failed"
+    CAPTCHA_INTERRUPTED = "captcha_interrupted"
 
 
 class AutoApplyReason(StrEnum):

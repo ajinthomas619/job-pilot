@@ -4,10 +4,12 @@ from sqlalchemy import select
 
 from app.apply.auto_email import get_mail_sender
 from app.core.celery_app import celery_app
+from app.core.config import get_settings
 from app.core.db import async_session_factory
 from app.core.storage import get_storage
 from app.models.profile import Profile
 from app.models.user import User
+from app.services.captcha_runtime import get_captcha_runtime
 from app.services.pipeline import run_full_user_pipeline
 
 
@@ -24,6 +26,12 @@ def run_autonomous_pipelines() -> int:
             for user, profile in users_result.all():
                 await run_full_user_pipeline(db, user, profile, storage, sender)
                 processed += 1
+        # Keep the event loop alive (bounded) for any local CAPTCHA handoff browsers so a
+        # human can still complete verification instead of loop teardown killing them.
+        settings = get_settings()
+        await get_captcha_runtime().wait_for_local_sessions(
+            settings.captcha_verification_timeout_seconds + 30.0
+        )
         return processed
 
     return asyncio.run(_run())

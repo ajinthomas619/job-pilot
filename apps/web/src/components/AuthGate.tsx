@@ -2,17 +2,18 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 
 import { useAuth } from "@/components/AuthContext";
 import { StatusBanner } from "@/components/StatusBanner";
-import { zAuthLoginRequest, zAuthRegisterRequest } from "@/lib/api";
+import { listAutomationSessions, zAuthLoginRequest, zAuthRegisterRequest } from "@/lib/api";
 import { APP_ROUTES } from "@/lib/constants";
 import { validateWithZod } from "@/lib/validation";
 
 const NAV_ITEMS: { href: string; label: string }[] = [
   { href: APP_ROUTES.PIPELINE, label: "Pipeline" },
   { href: APP_ROUTES.JOBS, label: "Sources & Jobs" },
+  { href: APP_ROUTES.CAPTCHA, label: "CAPTCHA" },
   { href: APP_ROUTES.TEMPLATES, label: "Templates" },
   { href: APP_ROUTES.PROFILE, label: "Candidate Profile" },
   { href: APP_ROUTES.SETTINGS, label: "Auth & Safety" },
@@ -25,6 +26,35 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const [email, setEmail] = useState<string>("");
   const [password, setPassword] = useState<string>("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [activeCaptchaCount, setActiveCaptchaCount] = useState<number>(0);
+
+  useEffect(() => {
+    if (!user) {
+      setActiveCaptchaCount(0);
+      return;
+    }
+    let cancelled = false;
+
+    const refreshCount = async () => {
+      try {
+        const response = await listAutomationSessions({
+          query: { active_only: true, limit: 100 },
+        });
+        if (!cancelled && response.data) {
+          setActiveCaptchaCount(response.data.length);
+        }
+      } catch {
+        // Badge count is best-effort; the CAPTCHA page surfaces explicit errors.
+      }
+    };
+
+    void refreshCount();
+    const timer = setInterval(() => void refreshCount(), 10_000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [user]);
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -149,19 +179,36 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
           <nav className="flex flex-row gap-1 overflow-x-auto md:flex-col">
             {NAV_ITEMS.map((item) => {
-              const active = pathname === item.href;
+              const active =
+                pathname === item.href ||
+                (item.href !== APP_ROUTES.PIPELINE && pathname.startsWith(`${item.href}/`));
+              const isCaptchaNav = item.href === APP_ROUTES.CAPTCHA;
+              const showBadge = isCaptchaNav && activeCaptchaCount > 0;
               return (
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`flex items-center justify-between whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition ${
+                  aria-label={
+                    showBadge ? `${item.label} (${activeCaptchaCount} active)` : item.label
+                  }
+                  className={`flex items-center justify-between gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition ${
                     active
                       ? "bg-zinc-800/90 text-white"
                       : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
                   }`}
                 >
                   <span>{item.label}</span>
-                  {active && <span className="h-1.5 w-1.5 rounded-full bg-sky-400" />}
+                  <span className="flex items-center gap-1.5">
+                    {showBadge && (
+                      <span
+                        title={`${activeCaptchaCount} CAPTCHA session(s) need attention`}
+                        className="rounded-full border border-amber-700/70 bg-amber-950/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-amber-300"
+                      >
+                        {activeCaptchaCount}
+                      </span>
+                    )}
+                    {active && <span className="h-1.5 w-1.5 rounded-full bg-sky-400" />}
+                  </span>
                 </Link>
               );
             })}

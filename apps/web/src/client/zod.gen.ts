@@ -249,11 +249,127 @@ export const zAutoApplyResponse = z.object({
     skipped_reasons: z.array(z.string())
 });
 
+export const zAutomationSessionRead = z.object({
+    id: z.string(),
+    application_id: z.string(),
+    user_id: z.string(),
+    state: z.enum([
+        'pending',
+        'running',
+        'waiting_for_captcha',
+        'verifying',
+        'resuming',
+        'completed',
+        'failed',
+        'expired',
+        'interrupted'
+    ]),
+    version: z.number().int(),
+    provider: z.enum([
+        'none',
+        'recaptcha',
+        'hcaptcha',
+        'turnstile',
+        'unknown'
+    ]),
+    stage: z.string(),
+    target_url: z.string(),
+    dry_run: z.boolean(),
+    filled_fields: z.array(z.string()),
+    screenshot_available: z.boolean(),
+    verification_attempts: z.number().int(),
+    failure_category: z.union([
+        z.string(),
+        z.null()
+    ]),
+    detected_at: z.string().datetime(),
+    expires_at: z.string().datetime(),
+    verified_at: z.union([
+        z.string().datetime(),
+        z.null()
+    ]),
+    completed_at: z.union([
+        z.string().datetime(),
+        z.null()
+    ]),
+    created_at: z.string().datetime(),
+    updated_at: z.string().datetime(),
+    remaining_seconds: z.number(),
+    waiting_duration_seconds: z.union([
+        z.number(),
+        z.null()
+    ])
+});
+
+export const zAutomationSessionState = z.enum([
+    'pending',
+    'running',
+    'waiting_for_captcha',
+    'verifying',
+    'resuming',
+    'completed',
+    'failed',
+    'expired',
+    'interrupted'
+]);
+
 export const zBodyUploadResumeApiV1ProfileResumesPost = z.object({
     label: z.string(),
     is_default: z.boolean().optional().default(false),
     file: z.string()
 });
+
+export const zCaptchaInteractionAction = z.enum([
+    'click',
+    'type_text',
+    'press_key',
+    'scroll'
+]);
+
+export const zCaptchaInteractionRequest = z.object({
+    action: zCaptchaInteractionAction,
+    x: z.union([
+        z.number().gte(0).lte(20000),
+        z.null()
+    ]).optional(),
+    y: z.union([
+        z.number().gte(0).lte(20000),
+        z.null()
+    ]).optional(),
+    text: z.union([
+        z.string().min(1).max(200),
+        z.null()
+    ]).optional(),
+    key: z.union([
+        z.string().min(1).max(32),
+        z.null()
+    ]).optional(),
+    delta_x: z.union([
+        z.number().gte(-600).lte(600),
+        z.null()
+    ]).optional(),
+    delta_y: z.union([
+        z.number().gte(-1200).lte(1200),
+        z.null()
+    ]).optional()
+});
+
+export const zCaptchaInteractionResponse = z.object({
+    session: zAutomationSessionRead,
+    dispatched: z.boolean().optional().default(true)
+});
+
+export const zCaptchaMessageResponse = z.object({
+    session: zAutomationSessionRead
+});
+
+export const zCaptchaProvider = z.enum([
+    'none',
+    'recaptcha',
+    'hcaptcha',
+    'turnstile',
+    'unknown'
+]);
 
 export const zCertificateCreate = z.object({
     name: z.string().min(1).max(200),
@@ -412,7 +528,11 @@ export const zFormFillResponse = z.object({
     dry_run: z.boolean(),
     filled_fields: z.array(z.string()),
     missing_fields: z.array(z.string()),
-    message: z.string()
+    message: z.string(),
+    captcha_session_id: z.union([
+        z.string(),
+        z.null()
+    ]).optional()
 });
 
 export const zGoogleOAuthAuthorizeResponse = z.object({
@@ -1086,6 +1206,18 @@ export const zSendApplicationEmailApiV1ApplicationsApplicationIdSendEmailPostRes
 export const zRunApplicationFormApiV1ApplicationsApplicationIdRunFormPostResponse = zFormFillResponse;
 
 export const zTriggerAutoApplyApiV1ApplicationsAutoApplyPostResponse = zAutoApplyResponse;
+
+export const zListApplicationAutomationSessionsResponse = z.array(zAutomationSessionRead);
+
+export const zListAutomationSessionsResponse = z.array(zAutomationSessionRead);
+
+export const zGetAutomationSessionResponse = zAutomationSessionRead;
+
+export const zCreateAutomationSessionInteractionResponse = zCaptchaInteractionResponse;
+
+export const zVerifyAutomationSessionResponse = zAutomationSessionRead;
+
+export const zCancelAutomationSessionResponse = zCaptchaMessageResponse;
 
 export const zGetTemplatePresetsApiV1TemplatesPresetsGetResponse = z.array(zPresetEmailTemplateRead);
 

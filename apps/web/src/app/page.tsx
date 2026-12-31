@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { ApplicationBoard } from "@/components/ApplicationBoard";
@@ -90,6 +91,10 @@ export default function DashboardPage() {
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [runningPipeline, setRunningPipeline] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [captchaNotice, setCaptchaNotice] = useState<{
+    applicationId: string;
+    sessionId: string;
+  } | null>(null);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -337,6 +342,12 @@ export default function DashboardPage() {
       });
       if (response.data) {
         setStatusMessage(response.data.message);
+        if (response.data.captcha_session_id) {
+          setCaptchaNotice({
+            applicationId,
+            sessionId: response.data.captcha_session_id,
+          });
+        }
         await loadDashboard();
       } else if (response.error) {
         setStatusMessage("Form execution failed or already submitted.");
@@ -408,6 +419,34 @@ export default function DashboardPage() {
       />
 
       <StatusBanner message={statusMessage} />
+
+      {captchaNotice && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-700/70 bg-amber-950/50 px-4 py-3 text-sm text-amber-100">
+          <div className="space-y-0.5">
+            <div className="font-medium">Form paused for manual CAPTCHA verification</div>
+            <p className="text-xs text-amber-200/80">
+              JobPilot will never solve, bypass, or submit over a CAPTCHA. Verify in the live browser
+              console to resume on the same page; unverified sessions expire without submitting.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Link
+              href={`/captcha/${captchaNotice.sessionId}`}
+              className="rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-amber-300"
+            >
+              Open CAPTCHA console →
+            </Link>
+            <button
+              type="button"
+              onClick={() => setCaptchaNotice(null)}
+              aria-label="Dismiss CAPTCHA notice"
+              className="rounded border border-amber-800/70 px-2 py-1 text-xs text-amber-200 hover:bg-amber-900/50"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {summary && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
@@ -733,6 +772,7 @@ export default function DashboardPage() {
           templates={templates}
           onDraftEmail={handleDraftEmail}
           onSaveNotes={handleSaveNotes}
+          onRunForm={handleRunForm}
           onClose={() => setSelectedApplication(null)}
         />
       )}

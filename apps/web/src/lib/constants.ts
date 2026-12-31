@@ -55,6 +55,7 @@ export const REFRESH_ENDPOINT = "/api/v1/auth/refresh";
 export const APP_ROUTES = {
   PIPELINE: "/",
   JOBS: "/jobs",
+  CAPTCHA: "/captcha",
   TEMPLATES: "/templates",
   PROFILE: "/profile",
   SETTINGS: "/settings",

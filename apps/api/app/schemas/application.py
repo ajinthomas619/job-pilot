@@ -92,3 +92,4 @@ class FormFillResponse(BaseModel):
     filled_fields: list[str]
     missing_fields: list[str]
     message: str
+    captcha_session_id: str | None = None

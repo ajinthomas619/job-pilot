@@ -1,4 +1,5 @@
 from app.models.application import Application, ApplicationLog
+from app.models.automation import AutomationSession
 from app.models.gmail_oauth import GmailOAuthToken
 from app.models.imap import ImapConfig
 from app.models.job import JobPosting
@@ -11,6 +12,7 @@ from app.models.user import User
 __all__ = [
     "Application",
     "ApplicationLog",
+    "AutomationSession",
     "Certificate",
     "EmailTemplate",
     "GmailOAuthToken",

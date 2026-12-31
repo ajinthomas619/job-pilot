@@ -502,6 +502,7 @@ async def run_application_form(
         filled_fields=result.filled_fields,
         missing_fields=result.missing_fields,
         message=result.message,
+        captcha_session_id=result.captcha_session_id,
     )
 
 

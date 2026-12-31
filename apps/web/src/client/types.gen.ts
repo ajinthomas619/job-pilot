@@ -78,11 +78,60 @@ export type AutoApplyResponse = {
     skipped_reasons: Array<string>;
 };
 
+export type AutomationSessionRead = {
+    id: string;
+    application_id: string;
+    user_id: string;
+    state: AutomationSessionState;
+    version: number;
+    provider: CaptchaProvider;
+    stage: string;
+    target_url: string;
+    dry_run: boolean;
+    filled_fields: Array<string>;
+    screenshot_available: boolean;
+    verification_attempts: number;
+    failure_category: string | null;
+    detected_at: string;
+    expires_at: string;
+    verified_at: string | null;
+    completed_at: string | null;
+    created_at: string;
+    updated_at: string;
+    remaining_seconds: number;
+    waiting_duration_seconds: number | null;
+};
+
+export type AutomationSessionState = 'pending' | 'running' | 'waiting_for_captcha' | 'verifying' | 'resuming' | 'completed' | 'failed' | 'expired' | 'interrupted';
+
 export type BodyUploadResumeApiV1ProfileResumesPost = {
     label: string;
     is_default?: boolean;
     file: Blob | File;
 };
+
+export type CaptchaInteractionAction = 'click' | 'type_text' | 'press_key' | 'scroll';
+
+export type CaptchaInteractionRequest = {
+    action: CaptchaInteractionAction;
+    x?: number | null;
+    y?: number | null;
+    text?: string | null;
+    key?: string | null;
+    delta_x?: number | null;
+    delta_y?: number | null;
+};
+
+export type CaptchaInteractionResponse = {
+    session: AutomationSessionRead;
+    dispatched?: boolean;
+};
+
+export type CaptchaMessageResponse = {
+    session: AutomationSessionRead;
+};
+
+export type CaptchaProvider = 'none' | 'recaptcha' | 'hcaptcha' | 'turnstile' | 'unknown';
 
 export type CertificateCreate = {
     name: string;
@@ -176,6 +225,7 @@ export type FormFillResponse = {
     filled_fields: Array<string>;
     missing_fields: Array<string>;
     message: string;
+    captcha_session_id?: string | null;
 };
 
 export type GoogleOAuthAuthorizeResponse = {
@@ -1770,6 +1820,250 @@ export type GetApplicationProofApiV1ApplicationsApplicationIdProofGetResponses =
      */
     200: unknown;
 };
+
+export type ListApplicationAutomationSessionsData = {
+    body?: never;
+    headers?: {
+        authorization?: string | null;
+    };
+    path: {
+        application_id: string;
+    };
+    query?: {
+        state?: AutomationSessionState | null;
+        limit?: number;
+    };
+    url: '/api/v1/applications/{application_id}/automation-sessions';
+};
+
+export type ListApplicationAutomationSessionsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListApplicationAutomationSessionsError = ListApplicationAutomationSessionsErrors[keyof ListApplicationAutomationSessionsErrors];
+
+export type ListApplicationAutomationSessionsResponses = {
+    /**
+     * Successful Response
+     */
+    200: Array<AutomationSessionRead>;
+};
+
+export type ListApplicationAutomationSessionsResponse = ListApplicationAutomationSessionsResponses[keyof ListApplicationAutomationSessionsResponses];
+
+export type ListAutomationSessionsData = {
+    body?: never;
+    headers?: {
+        authorization?: string | null;
+    };
+    path?: never;
+    query?: {
+        active_only?: boolean;
+        state?: AutomationSessionState | null;
+        application_id?: string | null;
+        limit?: number;
+    };
+    url: '/api/v1/automation-sessions';
+};
+
+export type ListAutomationSessionsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListAutomationSessionsError = ListAutomationSessionsErrors[keyof ListAutomationSessionsErrors];
+
+export type ListAutomationSessionsResponses = {
+    /**
+     * Successful Response
+     */
+    200: Array<AutomationSessionRead>;
+};
+
+export type ListAutomationSessionsResponse = ListAutomationSessionsResponses[keyof ListAutomationSessionsResponses];
+
+export type GetAutomationSessionData = {
+    body?: never;
+    headers?: {
+        authorization?: string | null;
+    };
+    path: {
+        session_id: string;
+    };
+    query?: never;
+    url: '/api/v1/automation-sessions/{session_id}';
+};
+
+export type GetAutomationSessionErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetAutomationSessionError = GetAutomationSessionErrors[keyof GetAutomationSessionErrors];
+
+export type GetAutomationSessionResponses = {
+    /**
+     * Successful Response
+     */
+    200: AutomationSessionRead;
+};
+
+export type GetAutomationSessionResponse = GetAutomationSessionResponses[keyof GetAutomationSessionResponses];
+
+export type GetAutomationSessionScreenshotData = {
+    body?: never;
+    headers?: {
+        authorization?: string | null;
+    };
+    path: {
+        session_id: string;
+    };
+    query?: never;
+    url: '/api/v1/automation-sessions/{session_id}/screenshot';
+};
+
+export type GetAutomationSessionScreenshotErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetAutomationSessionScreenshotError = GetAutomationSessionScreenshotErrors[keyof GetAutomationSessionScreenshotErrors];
+
+export type GetAutomationSessionScreenshotResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
+};
+
+export type GetAutomationSessionSnapshotData = {
+    body?: never;
+    headers?: {
+        authorization?: string | null;
+    };
+    path: {
+        session_id: string;
+    };
+    query?: never;
+    url: '/api/v1/automation-sessions/{session_id}/snapshot';
+};
+
+export type GetAutomationSessionSnapshotErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetAutomationSessionSnapshotError = GetAutomationSessionSnapshotErrors[keyof GetAutomationSessionSnapshotErrors];
+
+export type GetAutomationSessionSnapshotResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
+};
+
+export type CreateAutomationSessionInteractionData = {
+    body: CaptchaInteractionRequest;
+    headers?: {
+        authorization?: string | null;
+    };
+    path: {
+        session_id: string;
+    };
+    query?: never;
+    url: '/api/v1/automation-sessions/{session_id}/interactions';
+};
+
+export type CreateAutomationSessionInteractionErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CreateAutomationSessionInteractionError = CreateAutomationSessionInteractionErrors[keyof CreateAutomationSessionInteractionErrors];
+
+export type CreateAutomationSessionInteractionResponses = {
+    /**
+     * Successful Response
+     */
+    200: CaptchaInteractionResponse;
+};
+
+export type CreateAutomationSessionInteractionResponse = CreateAutomationSessionInteractionResponses[keyof CreateAutomationSessionInteractionResponses];
+
+export type VerifyAutomationSessionData = {
+    body?: never;
+    headers?: {
+        authorization?: string | null;
+    };
+    path: {
+        session_id: string;
+    };
+    query?: {
+        wait_seconds?: number;
+    };
+    url: '/api/v1/automation-sessions/{session_id}/verify';
+};
+
+export type VerifyAutomationSessionErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type VerifyAutomationSessionError = VerifyAutomationSessionErrors[keyof VerifyAutomationSessionErrors];
+
+export type VerifyAutomationSessionResponses = {
+    /**
+     * Successful Response
+     */
+    200: AutomationSessionRead;
+};
+
+export type VerifyAutomationSessionResponse = VerifyAutomationSessionResponses[keyof VerifyAutomationSessionResponses];
+
+export type CancelAutomationSessionData = {
+    body?: never;
+    headers?: {
+        authorization?: string | null;
+    };
+    path: {
+        session_id: string;
+    };
+    query?: never;
+    url: '/api/v1/automation-sessions/{session_id}/cancel';
+};
+
+export type CancelAutomationSessionErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CancelAutomationSessionError = CancelAutomationSessionErrors[keyof CancelAutomationSessionErrors];
+
+export type CancelAutomationSessionResponses = {
+    /**
+     * Successful Response
+     */
+    200: CaptchaMessageResponse;
+};
+
+export type CancelAutomationSessionResponse = CancelAutomationSessionResponses[keyof CancelAutomationSessionResponses];
 
 export type GetTemplatePresetsApiV1TemplatesPresetsGetData = {
     body?: never;

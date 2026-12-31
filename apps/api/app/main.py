@@ -1,4 +1,6 @@
 import logging
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI, Request
@@ -8,13 +10,27 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.v1 import api_router
 from app.schemas.common import MessageResponse
+from app.services.captcha_runtime import get_captcha_runtime
 
 logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
+    try:
+        yield
+    finally:
+        await get_captcha_runtime().close_all_local()
+        from app.services.captcha import get_captcha_orchestrator
+
+        await get_captcha_orchestrator().drain_background_tasks()
+
 
 app = FastAPI(
     title="JobPilot API",
     version="0.1.0",
     description="Job application automation platform API",
+    lifespan=lifespan,
 )
 
 app.add_middleware(

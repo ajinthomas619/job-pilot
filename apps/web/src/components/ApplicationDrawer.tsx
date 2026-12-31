@@ -1,13 +1,24 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import {
   type ApplicationLogRead,
   type ApplicationRead,
+  type AutomationSessionRead,
   type EmailTemplateRead,
   getApplicationProofApiV1ApplicationsApplicationIdProofGet,
+  listApplicationAutomationSessions,
 } from "@/lib/api";
+import {
+  PROVIDER_LABELS,
+  SESSION_STATE_BADGE_CLASSES,
+  SESSION_STATE_LABELS,
+  describeStage,
+  formatDateTime,
+  isSessionTerminal,
+} from "@/lib/captcha";
 
 export function ApplicationDrawer({
   application,
@@ -15,6 +26,7 @@ export function ApplicationDrawer({
   templates,
   onDraftEmail,
   onSaveNotes,
+  onRunForm,
   onClose,
 }: {
   application: ApplicationRead;
@@ -22,6 +34,7 @@ export function ApplicationDrawer({
   templates: EmailTemplateRead[];
   onDraftEmail: (applicationId: string, templateId?: string, autoPick?: boolean) => Promise<void>;
   onSaveNotes: (applicationId: string, notes: string, followUpAt: string | null) => Promise<void>;
+  onRunForm?: (applicationId: string) => Promise<void>;
   onClose: () => void;
 }) {
   const [selectedTemplateMode, setSelectedTemplateMode] = useState<string>("auto");
@@ -31,6 +44,35 @@ export function ApplicationDrawer({
   );
   const [proofUrl, setProofUrl] = useState<string | null>(null);
   const [proofError, setProofError] = useState<string | null>(null);
+  const [captchaSessions, setCaptchaSessions] = useState<AutomationSessionRead[]>([]);
+  const [rerunningForm, setRerunningForm] = useState<boolean>(false);
+  const captchaRequired = application.missing_fields.includes("captcha_required");
+  const activeCaptchaSession = captchaSessions.find((item) => !isSessionTerminal(item.state)) ?? null;
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadSessions = async () => {
+      try {
+        const response = await listApplicationAutomationSessions({
+          path: { application_id: application.id },
+          query: { limit: 5 },
+        });
+        if (!cancelled && response.data) {
+          setCaptchaSessions(response.data);
+        }
+      } catch {
+        // Best-effort enrichment; logs and pipeline status remain visible.
+      }
+    };
+
+    void loadSessions();
+    const timer = setInterval(() => void loadSessions(), 8000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [application.id]);
 
   const answersMap = new Map(application.prepared_answers.map((item) => [item.key, item.value]));
   const hasProofScreenshot = answersMap.has("submission_proof_screenshot_key");
@@ -101,6 +143,86 @@ export function ApplicationDrawer({
       </div>
 
       <div className="mt-5 space-y-5 text-sm">
+        {(activeCaptchaSession || captchaRequired || captchaSessions.length > 0) && (
+          <section className="space-y-3 rounded-lg border border-amber-900/50 bg-amber-950/20 p-4">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase text-amber-200/90">
+                CAPTCHA Handoff
+              </span>
+              {activeCaptchaSession && (
+                <span className="text-[11px] text-amber-200/80">
+                  {PROVIDER_LABELS[activeCaptchaSession.provider]}
+                </span>
+              )}
+            </div>
+
+            {activeCaptchaSession ? (
+              <div className="space-y-3">
+                <p className="text-xs text-slate-300">
+                  Automation is paused safely at{" "}
+                  <span className="font-medium text-white">
+                    {describeStage(activeCaptchaSession.stage).toLowerCase()}
+                  </span>
+                  . Complete the challenge manually in the live browser stream. JobPilot validates
+                  independently and never solves or bypasses CAPTCHAs.
+                </p>
+                <Link
+                  href={`/captcha/${activeCaptchaSession.id}`}
+                  className="inline-flex items-center justify-center rounded-lg bg-amber-400 px-3.5 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-amber-300"
+                >
+                  Open verification console →
+                </Link>
+              </div>
+            ) : captchaRequired ? (
+              <div className="space-y-3">
+                <p className="text-xs text-slate-300">
+                  This application needs CAPTCHA verification, but no active handoff is open (the
+                  previous session may have expired or been interrupted). Expired and interrupted
+                  sessions never auto-resume.
+                </p>
+                {onRunForm && (
+                  <button
+                    type="button"
+                    disabled={rerunningForm}
+                    onClick={() => {
+                      setRerunningForm(true);
+                      void onRunForm(application.id).finally(() => setRerunningForm(false));
+                    }}
+                    className="rounded-lg border border-amber-700/70 bg-amber-950/60 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-900/50 disabled:opacity-50"
+                  >
+                    {rerunningForm ? "Starting form run..." : "Run form again"}
+                  </button>
+                )}
+              </div>
+            ) : null}
+
+            {captchaSessions.length > 0 && (
+              <ul className="space-y-1.5 border-t border-amber-900/30 pt-2.5">
+                {captchaSessions.slice(0, 3).map((item) => (
+                  <li key={item.id} className="flex items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`rounded border px-1.5 py-0.5 font-medium ${
+                          SESSION_STATE_BADGE_CLASSES[item.state]
+                        }`}
+                      >
+                        {SESSION_STATE_LABELS[item.state]}
+                      </span>
+                      <span className="text-slate-400">{formatDateTime(item.updated_at)}</span>
+                    </div>
+                    <Link
+                      href={`/captcha/${item.id}`}
+                      className="text-sky-400 hover:text-sky-300 hover:underline"
+                    >
+                      Details
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
         {(application.status === "submitted" ||
           submissionMode ||
           hasProofScreenshot ||
