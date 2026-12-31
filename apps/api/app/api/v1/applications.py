@@ -31,6 +31,7 @@ from app.schemas.application import (
 )
 from app.schemas.auth import AutoApplyRequest, AutoApplyResponse
 from app.schemas.common import (
+    ApplicationSortBy,
     ApplyMethod,
     JobSourceType,
     LogLevel,
@@ -92,17 +93,30 @@ async def list_applications(
     min_score: float | None = Query(default=None, ge=0.0, le=1.0),
     passed_only: bool = False,
     search: str | None = None,
+    sort_by: ApplicationSortBy = ApplicationSortBy.SCORE_DESC,
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=200, ge=1, le=500),
     current: tuple[User, Profile] = Depends(require_permission(Permission.APPLICATIONS_READ)),
     db: AsyncSession = Depends(get_db),
 ) -> list[ApplicationRead]:
     user, _ = current
+    order_clauses = {
+        ApplicationSortBy.SCORE_DESC: (
+            Application.match_score.desc().nulls_last(),
+            Application.updated_at.desc(),
+        ),
+        ApplicationSortBy.SCORE_ASC: (
+            Application.match_score.asc().nulls_last(),
+            Application.updated_at.desc(),
+        ),
+        ApplicationSortBy.UPDATED_DESC: (Application.updated_at.desc(),),
+    }[sort_by]
+
     stmt = (
         select(Application, JobPosting)
         .join(JobPosting, Application.job_id == JobPosting.id)
         .where(Application.user_id == user.id)
-        .order_by(Application.updated_at.desc())
+        .order_by(*order_clauses)
         .offset(offset)
         .limit(limit)
     )

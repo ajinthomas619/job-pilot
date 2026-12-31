@@ -10,6 +10,7 @@ import { StatusBanner } from "@/components/StatusBanner";
 import {
   type ApplicationLogRead,
   type ApplicationRead,
+  type ApplicationSortBy,
   type ApplyMethod,
   type DashboardSummary,
   type EmailTemplateRead,
@@ -80,6 +81,7 @@ export default function DashboardPage() {
   const [roleCategoryFilter, setRoleCategoryFilter] = useState<RoleCategory | "all">("all");
   const [sourceFilter, setSourceFilter] = useState<JobSourceType | "all">("all");
   const [minScoreFilter, setMinScoreFilter] = useState<"all" | "0.7" | "0.4" | "0.2">("all");
+  const [sortBy, setSortBy] = useState<ApplicationSortBy>("score_desc");
   const [passedOnly, setPassedOnly] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState<string>("");
@@ -107,6 +109,7 @@ export default function DashboardPage() {
       ...(roleCategoryFilter === "all" ? {} : { role_category: roleCategoryFilter }),
       ...(sourceFilter === "all" ? {} : { source: sourceFilter }),
       ...(minScoreFilter === "all" ? {} : { min_score: Number(minScoreFilter) }),
+      sort_by: sortBy,
       ...(passedOnly ? { passed_only: true } : {}),
       ...(debouncedSearchQuery.trim() ? { search: debouncedSearchQuery.trim() } : {}),
     }),
@@ -118,6 +121,7 @@ export default function DashboardPage() {
       roleCategoryFilter,
       sourceFilter,
       minScoreFilter,
+      sortBy,
       passedOnly,
       debouncedSearchQuery,
     ]
@@ -556,6 +560,16 @@ export default function DashboardPage() {
               <option value="0.4">40%+ Good Match</option>
               <option value="0.2">20%+ Relevant</option>
             </select>
+            <select
+              aria-label="Sort applications"
+              value={sortBy}
+              onChange={(event) => setSortBy(event.target.value as ApplicationSortBy)}
+              className="rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-200 focus:border-sky-500 focus:outline-none"
+            >
+              <option value="score_desc">Sort: Highest Match</option>
+              <option value="score_asc">Sort: Lowest Match</option>
+              <option value="updated_desc">Sort: Recently Updated</option>
+            </select>
             <label className="flex items-center gap-1.5 text-xs text-zinc-300">
               <input
                 type="checkbox"
@@ -624,18 +638,58 @@ export default function DashboardPage() {
           >
             Non-Tech: {classificationCounts.nonTech}
           </button>
-          <span className="rounded-full border border-zinc-800 bg-zinc-950 px-2 py-0.5">
+          <button
+            type="button"
+            onClick={() =>
+              setRemoteTypeFilter((prev) => (prev === "remote" ? "all" : "remote"))
+            }
+            className={`rounded-full border px-2.5 py-0.5 transition ${
+              remoteTypeFilter === "remote"
+                ? "border-sky-500 bg-sky-950/60 text-sky-200"
+                : "border-zinc-800 bg-zinc-950 hover:border-zinc-600 hover:text-zinc-200"
+            }`}
+          >
             Remote: {classificationCounts.remote}
-          </span>
-          <span className="rounded-full border border-zinc-800 bg-zinc-950 px-2 py-0.5">
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setRemoteTypeFilter((prev) => (prev === "hybrid" ? "all" : "hybrid"))
+            }
+            className={`rounded-full border px-2.5 py-0.5 transition ${
+              remoteTypeFilter === "hybrid"
+                ? "border-sky-500 bg-sky-950/60 text-sky-200"
+                : "border-zinc-800 bg-zinc-950 hover:border-zinc-600 hover:text-zinc-200"
+            }`}
+          >
             Hybrid: {classificationCounts.hybrid}
-          </span>
-          <span className="rounded-full border border-zinc-800 bg-zinc-950 px-2 py-0.5">
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setRemoteTypeFilter((prev) => (prev === "onsite" ? "all" : "onsite"))
+            }
+            className={`rounded-full border px-2.5 py-0.5 transition ${
+              remoteTypeFilter === "onsite"
+                ? "border-sky-500 bg-sky-950/60 text-sky-200"
+                : "border-zinc-800 bg-zinc-950 hover:border-zinc-600 hover:text-zinc-200"
+            }`}
+          >
             Onsite: {classificationCounts.onsite}
-          </span>
-          <span className="rounded-full border border-emerald-900/70 bg-emerald-950/40 px-2 py-0.5 text-emerald-300">
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setMinScoreFilter((prev) => (prev === "0.7" ? "all" : "0.7"))
+            }
+            className={`rounded-full border px-2.5 py-0.5 transition ${
+              minScoreFilter === "0.7"
+                ? "border-emerald-500 bg-emerald-900/60 text-emerald-100"
+                : "border-emerald-900/70 bg-emerald-950/40 text-emerald-300 hover:bg-emerald-900/50"
+            }`}
+          >
             70%+ Match: {classificationCounts.strongMatch}
-          </span>
+          </button>
         </div>
       </div>
 

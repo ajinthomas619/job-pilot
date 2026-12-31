@@ -39,6 +39,8 @@ _GENERIC_ANCHOR_TITLES = frozenset(
         "more details",
         "careers @ park centre",
         "jobs @ infopark",
+        "job detail",
+        "job details",
         "next",
         "previous",
         "prev",
@@ -454,9 +456,205 @@ class CareerPortalSource:
                     break
         return await self._enrich_details(jobs) if jobs else []
 
+    async def _fetch_json_portal(self) -> list[NormalizedJob] | None:
+        lower_url = self.url.lower()
+        if "landing.jobs/api/v1/jobs" in lower_url:
+            async with httpx.AsyncClient(follow_redirects=True) as client:
+                resp = await client.get(
+                    self.url, headers={"User-Agent": "Mozilla/5.0"}, timeout=20.0
+                )
+                resp.raise_for_status()
+                items = resp.json()
+            if not isinstance(items, list):
+                return []
+            jobs: list[NormalizedJob] = []
+            for item in items[:30]:
+                if not isinstance(item, dict):
+                    continue
+                title = str(item.get("title") or "").strip()
+                job_url = str(item.get("url") or "").strip()
+                if not title or not job_url or is_blocked_domain(job_url):
+                    continue
+                raw_desc = " ".join(
+                    str(item.get(k) or "")
+                    for k in ("role_description", "main_requirements", "nice_to_have")
+                )
+                description = _clean_text(raw_desc) or title
+                locations = item.get("locations") or []
+                loc_str = (
+                    ", ".join(str(loc.get("city") or loc.get("country") or "") for loc in locations if isinstance(loc, dict))
+                    if isinstance(locations, list)
+                    else ""
+                ).strip(", ") or (self.default_country or "Europe")
+                is_remote = bool(item.get("remote")) or "remote" in f"{title} {description}".lower()
+                ext_id = hashlib.sha256(job_url.encode()).hexdigest()[:24]
+                jobs.append(
+                    NormalizedJob(
+                        source=self.source_type,
+                        external_id=ext_id,
+                        title=title[:300],
+                        company=str(item.get("company_name") or "Landing.jobs")[:200],
+                        location=loc_str[:200],
+                        remote_type=RemoteType.REMOTE if is_remote else RemoteType.UNKNOWN,
+                        country=self.default_country or "Europe",
+                        url=job_url,
+                        apply_url=job_url,
+                        apply_method=resolve_apply_method(job_url=job_url, apply_url=job_url),
+                        description=description[:3500],
+                        raw_metadata={"portal_url": self.url},
+                    )
+                )
+            return jobs
+
+        if "api.mycareersfuture.gov.sg" in lower_url:
+            async with httpx.AsyncClient(follow_redirects=True) as client:
+                resp = await client.get(
+                    self.url, headers={"User-Agent": "Mozilla/5.0"}, timeout=20.0
+                )
+                resp.raise_for_status()
+                payload = resp.json()
+            results = payload.get("results", []) if isinstance(payload, dict) else []
+            sg_jobs: list[NormalizedJob] = []
+            for item in results[:30]:
+                if not isinstance(item, dict):
+                    continue
+                uuid_val = str(item.get("uuid") or "").strip()
+                title = str(item.get("title") or "").strip()
+                if not uuid_val or not title:
+                    continue
+                meta = item.get("metadata")
+                job_url = (
+                    str(meta.get("jobPostUrl") or "")
+                    if isinstance(meta, dict)
+                    else ""
+                ).strip() or f"https://www.mycareersfuture.gov.sg/job/{uuid_val}"
+                if is_blocked_domain(job_url):
+                    continue
+                co = item.get("postedCompany")
+                company = (
+                    str(co.get("name") or "Singapore Employer")
+                    if isinstance(co, dict)
+                    else "Singapore Employer"
+                )
+                description = _clean_text(str(item.get("description") or "")) or title
+                ext_id = hashlib.sha256(job_url.encode()).hexdigest()[:24]
+                sg_jobs.append(
+                    NormalizedJob(
+                        source=self.source_type,
+                        external_id=ext_id,
+                        title=title[:300],
+                        company=company[:200],
+                        location="Singapore",
+                        remote_type=(
+                            RemoteType.REMOTE
+                            if "remote" in f"{title} {description}".lower()
+                            else RemoteType.UNKNOWN
+                        ),
+                        country="Singapore",
+                        url=job_url,
+                        apply_url=job_url,
+                        apply_method=resolve_apply_method(job_url=job_url, apply_url=job_url),
+                        description=description[:3500],
+                        raw_metadata={"portal_url": self.url},
+                    )
+                )
+            return sg_jobs
+
+        return None
+
+    async def _fetch_cyberpark_api(self) -> list[NormalizedJob]:
+        api_url = "https://cyberparks.in/wp-json/wp/v2/job-listings?per_page=50"
+        async with httpx.AsyncClient(follow_redirects=True) as client:
+            resp = await client.get(
+                api_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=20.0
+            )
+            if resp.status_code != 200:
+                return []
+            items = resp.json()
+        if not isinstance(items, list):
+            return []
+
+        jobs: list[NormalizedJob] = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            title_obj = item.get("title")
+            raw_title = (
+                str(title_obj.get("rendered") or "")
+                if isinstance(title_obj, dict)
+                else str(title_obj or "")
+            )
+            title = _clean_text(raw_title)
+            job_url = str(item.get("link") or "").strip()
+            if not title or not job_url or is_blocked_domain(job_url):
+                continue
+
+            raw_meta = item.get("meta")
+            meta = raw_meta if isinstance(raw_meta, dict) else {}
+            company = str(meta.get("_company_name") or "Cyberpark Kozhikode").strip()
+            location = str(meta.get("_job_location") or "Calicut, Kerala, India").strip()
+            raw_app = str(meta.get("_application") or "").strip()
+            content_obj = item.get("content")
+            raw_content = (
+                str(content_obj.get("rendered") or "")
+                if isinstance(content_obj, dict)
+                else ""
+            )
+            description = _clean_text(raw_content) or title
+
+            apply_email: str | None = None
+            apply_url: str = job_url
+            if _EMAIL_RE.fullmatch(raw_app):
+                apply_email = raw_app
+            elif raw_app.startswith(("http://", "https://")) and not is_blocked_domain(raw_app):
+                apply_url = raw_app
+            else:
+                found_emails = [
+                    em
+                    for em in _EMAIL_RE.findall(description)
+                    if em.lower() not in _PORTAL_GENERIC_EMAILS
+                ]
+                apply_email = found_emails[0] if found_emails else None
+
+            ext_id = hashlib.sha256(job_url.encode()).hexdigest()[:24]
+            jobs.append(
+                NormalizedJob(
+                    source=self.source_type,
+                    external_id=ext_id,
+                    title=title[:300],
+                    company=company[:200],
+                    location=location[:200],
+                    remote_type=(
+                        RemoteType.REMOTE
+                        if "remote" in f"{title} {description}".lower()
+                        else RemoteType.UNKNOWN
+                    ),
+                    country=self.default_country or "India",
+                    url=job_url,
+                    apply_url=apply_url,
+                    apply_email=apply_email,
+                    apply_method=resolve_apply_method(
+                        job_url=job_url, apply_url=apply_url, apply_email=apply_email
+                    ),
+                    description=description[:3500],
+                    raw_metadata={"portal_url": self.url},
+                )
+            )
+        return jobs
+
     async def fetch_jobs(self) -> list[NormalizedJob]:
         if is_blocked_domain(self.url):
             return []
+
+        if self._client is None and "cyberparks.in" in self.url.lower():
+            cp_jobs = await self._fetch_cyberpark_api()
+            if cp_jobs:
+                return cp_jobs
+
+        if self._client is None:
+            json_jobs = await self._fetch_json_portal()
+            if json_jobs is not None:
+                return json_jobs
 
         if self._client is None and "technopark.in" in self.url.lower():
             tp_jobs = await self._fetch_technopark_api()

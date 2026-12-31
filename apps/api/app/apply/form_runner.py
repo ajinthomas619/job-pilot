@@ -137,6 +137,11 @@ async def run_browser_form(
             page = await browser.new_page()
             try:
                 await page.goto(target_url, wait_until="domcontentloaded", timeout=25000)
+                try:
+                    await page.wait_for_load_state("networkidle", timeout=8000)
+                except PlaywrightError:
+                    pass
+                await page.wait_for_timeout(1000)
                 filled, missing = await fill_callback(page)
             except PlaywrightError as exc:
                 application.status = PipelineStatus.FAILED.value

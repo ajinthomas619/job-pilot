@@ -14,6 +14,12 @@ class PipelineStatus(StrEnum):
     UNKNOWN = "unknown"
 
 
+class ApplicationSortBy(StrEnum):
+    SCORE_DESC = "score_desc"
+    SCORE_ASC = "score_asc"
+    UPDATED_DESC = "updated_desc"
+
+
 class ApplyMethod(StrEnum):
     AUTO_EMAIL = "auto_email"
     GOOGLE_FORM = "google_form"

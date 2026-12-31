@@ -174,6 +174,12 @@ export const zApplicationRead = z.object({
     ]).optional()
 });
 
+export const zApplicationSortBy = z.enum([
+    'score_desc',
+    'score_asc',
+    'updated_desc'
+]);
+
 export const zApplicationUpdate = z.object({
     status: z.union([
         z.enum([

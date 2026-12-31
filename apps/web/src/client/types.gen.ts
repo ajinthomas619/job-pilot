@@ -33,6 +33,8 @@ export type ApplicationRead = {
     job?: JobPostingRead | null;
 };
 
+export type ApplicationSortBy = 'score_desc' | 'score_asc' | 'updated_desc';
+
 export type ApplicationUpdate = {
     status?: PipelineStatus | null;
     notes?: string | null;
@@ -1482,6 +1484,7 @@ export type ListApplicationsApiV1ApplicationsGetData = {
         min_score?: number | null;
         passed_only?: boolean;
         search?: string | null;
+        sort_by?: ApplicationSortBy;
         offset?: number;
         limit?: number;
     };
