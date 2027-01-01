@@ -369,7 +369,15 @@ export default function DashboardPage() {
         setStatusMessage(response.data.message);
         await loadDashboard();
       } else if (response.error) {
-        setStatusMessage("Could not send email (ensure draft and recipient email are present).");
+        const errObj = response.error as unknown;
+        const detail =
+          typeof errObj === "object" &&
+          errObj !== null &&
+          "detail" in errObj &&
+          typeof (errObj as { detail?: unknown }).detail === "string"
+            ? (errObj as { detail: string }).detail
+            : "Could not send email (ensure draft and recipient email are present).";
+        setStatusMessage(detail);
       }
     } catch (error) {
       setStatusMessage(error instanceof Error ? error.message : "Failed to send email.");
@@ -499,29 +507,83 @@ export default function DashboardPage() {
 
       {summary && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
-          {[
-            { label: "Total Jobs", value: summary.total_jobs, tone: "text-white" },
-            { label: "Review Queue", value: summary.review_queue_count, tone: "text-sky-400" },
-            { label: "Needs Input", value: summary.needs_input_count, tone: "text-amber-400" },
-            {
-              label: "Needs Verification",
-              value: summary.needs_verification_count,
-              tone: "text-orange-400",
-            },
-            { label: "Submitted", value: summary.submitted_count, tone: "text-emerald-400" },
-            { label: "Failed", value: summary.failed_count, tone: "text-rose-400" },
-            { label: "Follow-ups Due", value: summary.follow_ups_due_count, tone: "text-violet-400" },
-          ].map((metricCard) => (
-            <div
-              key={metricCard.label}
-              className="rounded-xl border border-zinc-800/80 bg-[#111114] px-4 py-3.5"
-            >
-              <div className="text-[11px] font-medium text-zinc-400">{metricCard.label}</div>
-              <div className={`mt-1 text-2xl font-semibold tabular-nums ${metricCard.tone}`}>
-                {metricCard.value}
-              </div>
-            </div>
-          ))}
+          {(
+            [
+              { label: "Total Jobs", value: summary.total_jobs, tone: "text-white", status: "all" },
+              {
+                label: "Review Queue",
+                value: summary.review_queue_count,
+                tone: "text-sky-400",
+                status: "matched",
+              },
+              {
+                label: "Needs Input",
+                value: summary.needs_input_count,
+                tone: "text-amber-400",
+                status: "needs_input",
+              },
+              {
+                label: "Needs Verification",
+                value: summary.needs_verification_count,
+                tone: "text-orange-400",
+                status: "needs_verification",
+              },
+              {
+                label: "Submitted",
+                value: summary.submitted_count,
+                tone: "text-emerald-400",
+                status: "submitted",
+              },
+              {
+                label: "Failed",
+                value: summary.failed_count,
+                tone: "text-rose-400",
+                status: "failed",
+              },
+              {
+                label: "Follow-ups Due",
+                value: summary.follow_ups_due_count,
+                tone: "text-violet-400",
+                status: null,
+              },
+            ] as ReadonlyArray<{
+              label: string;
+              value: number;
+              tone: string;
+              status: PipelineStatus | "all" | null;
+            }>
+          ).map((metricCard) => {
+            const isActive =
+              metricCard.status !== null &&
+              metricCard.status !== "all" &&
+              statusFilter === metricCard.status;
+            return (
+              <button
+                key={metricCard.label}
+                type="button"
+                disabled={metricCard.status === null}
+                onClick={() => {
+                  if (metricCard.status === null) return;
+                  if (metricCard.status === "all") {
+                    setStatusFilter("all");
+                    return;
+                  }
+                  const nextStatus = metricCard.status;
+                  setStatusFilter((prev) => (prev === nextStatus ? "all" : nextStatus));
+                }}
+                className={`rounded-xl border px-4 py-3.5 text-left transition ${
+                  isActive
+                    ? "border-sky-500 bg-sky-950/30"
+                    : "border-zinc-800/80 bg-[#111114] hover:border-zinc-700"
+                } disabled:cursor-default disabled:hover:border-zinc-800/80`}
+              >
+                <div className="text-[11px] font-medium text-zinc-400">{metricCard.label}</div>
+                <div className={`mt-1 text-2xl font-semibold tabular-nums ${metricCard.tone}`}>
+                  {metricCard.value}
+                </div>
+              </button>
+            );
+          })}
         </div>
       )}
 
@@ -712,6 +774,45 @@ export default function DashboardPage() {
           <span className="font-medium text-zinc-300">
             Showing {filteredApplications.length} results:
           </span>
+          <button
+            type="button"
+            onClick={() =>
+              setStatusFilter((prev) => (prev === "drafted" ? "all" : "drafted"))
+            }
+            className={`rounded-full border px-2.5 py-0.5 transition ${
+              statusFilter === "drafted"
+                ? "border-indigo-500 bg-indigo-950/60 text-indigo-200"
+                : "border-indigo-900/70 bg-indigo-950/40 text-indigo-300 hover:bg-indigo-900/50"
+            }`}
+          >
+            Drafted
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setStatusFilter((prev) => (prev === "needs_input" ? "all" : "needs_input"))
+            }
+            className={`rounded-full border px-2.5 py-0.5 transition ${
+              statusFilter === "needs_input"
+                ? "border-amber-500 bg-amber-950/60 text-amber-200"
+                : "border-amber-900/70 bg-amber-950/40 text-amber-300 hover:bg-amber-900/50"
+            }`}
+          >
+            Needs Input
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setStatusFilter((prev) => (prev === "submitted" ? "all" : "submitted"))
+            }
+            className={`rounded-full border px-2.5 py-0.5 transition ${
+              statusFilter === "submitted"
+                ? "border-emerald-500 bg-emerald-900/60 text-emerald-100"
+                : "border-emerald-900/70 bg-emerald-950/40 text-emerald-300 hover:bg-emerald-900/50"
+            }`}
+          >
+            Submitted
+          </button>
           <button
             type="button"
             onClick={() => {
